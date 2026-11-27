@@ -167,7 +167,7 @@ def _run_sync_worker():
             _SYNC_STATE.update({
                 'running': False,
                 'error': str(e),
-                'message': f'⚠️ 偵測到疑似限制／風控，已立即全部停止（未覆蓋舊資料）：{e}',
+                'message': f'偵測到疑似限制／風控，已立即全部停止（未覆蓋舊資料）：{e}',
             })
     except Exception as e:
         print(f'[sync] 同步失敗：{e}', flush=True)

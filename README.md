@@ -14,11 +14,11 @@
 
 1. 下載並解壓本專案（需先安裝 Python 3，免 `pip install`）。
 2. **Windows 雙擊 `start.bat`**（macOS 雙擊 `start.command`），會自動在本機 `127.0.0.1` 啟動並打開瀏覽器（預設先顯示 3 帳號／14 角色示範資料）。
-3. 點右上角 **「⚙️ 帳號設定」** 填入自己的遊戲帳號與密碼 → 點 **「🔄 立即同步」** 即可全自動抓取並更新畫面。
+3. 點右上角 **「帳號設定」** 填入自己的遊戲帳號與密碼 → 點 **「立即同步」** 即可全自動抓取並更新畫面。
 
 ## 替代方式（免裝 Python／免存密碼：油猴腳本匯出）
 
-在瀏覽器安裝 Tampermonkey 後匯入 `extras/ro-idle-exporter.user.js` → 到已登入的 `https://ro-idle.app/` 點右下角「📦 匯出庫存」下載 JSON（免給密碼），再直接雙擊 `dashboard.html` 點「載入庫存檔（可多選）」檢視。
+在瀏覽器安裝 Tampermonkey 後匯入 `extras/ro-idle-exporter.user.js` → 到已登入的 `https://ro-idle.app/` 點右下角「匯出庫存」下載 JSON（免給密碼），再直接雙擊 `dashboard.html` 點「載入庫存檔（可多選）」檢視。
 
 ## 檔案結構
 

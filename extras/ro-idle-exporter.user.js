@@ -101,7 +101,7 @@
     if (document.getElementById('ro-inv-export-btn')) return;
     const btn = document.createElement('button');
     btn.id = 'ro-inv-export-btn';
-    btn.textContent = '📦 匯出庫存';
+    btn.textContent = '匯出庫存';
     Object.assign(btn.style, {
       position: 'fixed',
       right: '16px',
@@ -132,11 +132,11 @@
       btn.style.opacity = '0.85';
 
       try {
-        btn.textContent = '⏳ 讀取帳號倉庫…';
+        btn.textContent = '讀取帳號倉庫…';
         const stRes = await apiGet('/api/storage');
         const stItems = normalizeItems(stRes && stRes.storage ? stRes.storage.items : []);
 
-        btn.textContent = '⏳ 讀取角色清單…';
+        btn.textContent = '讀取角色清單…';
         await jitterSleep();
         const chRes = await apiGet('/api/characters');
         const charsRaw = Array.isArray(chRes) ? chRes : (chRes && Array.isArray(chRes.characters) ? chRes.characters : []);
@@ -149,7 +149,7 @@
           const c = charsRaw[i];
           const cid = c.id;
           const cname = c.name || `角色${cid}`;
-          btn.textContent = `⏳ 讀取角色 ${i + 1}/${charsRaw.length}（${cname}）…`;
+          btn.textContent = `讀取角色 ${i + 1}/${charsRaw.length}（${cname}）…`;
           await jitterSleep();
           const snapRes = await apiGet(`/api/characters/${cid}?deferCatchup=1`);
           const body = (snapRes && snapRes.snapshot) ? snapRes.snapshot : (snapRes || {});
@@ -178,11 +178,11 @@
 
         const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
         downloadJson(`ro-inv-${acctId}-${stamp}.json`, payload);
-        btn.textContent = `✅ 已匯出（${characters.length} 角色）`;
-        setTimeout(() => { btn.textContent = '📦 匯出庫存'; }, 4000);
+        btn.textContent = `已匯出（${characters.length} 角色）`;
+        setTimeout(() => { btn.textContent = '匯出庫存'; }, 4000);
       } catch (err) {
         window.alert('匯出失敗：' + (err && err.message ? err.message : String(err)));
-        btn.textContent = '📦 匯出庫存';
+        btn.textContent = '匯出庫存';
       } finally {
         running = false;
         btn.disabled = false;

@@ -134,13 +134,13 @@
       .color-panel { margin-top: 10px; border-top: 1px dashed var(--line); padding-top: 12px; display: flex; flex-direction: column; gap: 10px; }
       .theme-group, .color-custom-row {
         display: grid;
-        grid-template-columns: 6.4rem 1fr;
+        grid-template-columns: 5.5rem 1fr;
         align-items: center;
         gap: 10px;
       }
       .theme-group-label {
-        font-size: 0.8125rem; color: var(--ink-soft); font-weight: 600;
-        white-space: nowrap; display: inline-flex; align-items: center; gap: 5px;
+        font-size: 0.9375rem; color: var(--ink); font-weight: 600;
+        white-space: nowrap; display: inline-flex; align-items: center;
       }
       .theme-presets {
         display: grid;
@@ -276,10 +276,10 @@
           </div>
           <div class="info-actions">
             <input type="file" id="fileInput" accept=".json,application/json" multiple hidden />
-            <button id="acctMgrBtn" aria-expanded="false" aria-controls="acctMgrPanel" hidden>⚙️ 帳號設定</button>
-            <button class="btn-accent" id="syncNowBtn" hidden>🔄 立即同步</button>
-            <button id="syncStopBtn" hidden>⏹ 停止同步</button>
-            <button id="colorBtn" aria-expanded="false" aria-controls="colorPanel">🎨 外觀設定 <span class="chev" aria-hidden="true">▾</span></button>
+            <button id="acctMgrBtn" aria-expanded="false" aria-controls="acctMgrPanel" hidden>帳號設定</button>
+            <button id="syncNowBtn" hidden>立即同步</button>
+            <button id="syncStopBtn" hidden>停止同步</button>
+            <button id="colorBtn" aria-expanded="false" aria-controls="colorPanel">外觀設定 <span class="chev" aria-hidden="true">▾</span></button>
             <button class="btn-accent" id="loadBtn">載入庫存檔（可多選）</button>
           </div>
         </div>
@@ -299,19 +299,19 @@
 
         <div class="color-panel" id="colorPanel" hidden>
           <div class="theme-group">
-            <span class="theme-group-label">🌙 深色預設</span>
+            <span class="theme-group-label">深色預設</span>
             <div class="theme-presets" id="darkPresets"></div>
           </div>
           <div class="theme-group">
-            <span class="theme-group-label">☀️ 淺色預設</span>
+            <span class="theme-group-label">淺色預設</span>
             <div class="theme-presets" id="lightPresets"></div>
           </div>
           <div class="theme-group">
-            <span class="theme-group-label">🔤 字型大小</span>
+            <span class="theme-group-label">字型大小</span>
             <div class="theme-presets" id="fontPresets"></div>
           </div>
           <div class="color-custom-row">
-            <span class="theme-group-label">🎚️ 進階微調</span>
+            <span class="theme-group-label">進階微調</span>
             <div class="color-custom-controls">
               <label class="color-item">主色 <input type="color" id="colorAccent" value="#2563eb" /></label>
               <label class="color-item">頁面底色 <input type="color" id="colorBg" value="#f4f6f9" /></label>
@@ -714,7 +714,7 @@
             var sblock = el('div', 'char-block');
             var shead = el('button', 'char-head');
             shead.setAttribute('aria-expanded', state.openChars[stKey] ? 'true' : 'false');
-            shead.appendChild(el('span', 'char-name', '📦 帳號共用倉庫'));
+            shead.appendChild(el('span', 'char-name', '帳號共用倉庫'));
             shead.appendChild(el('span', 'chev', '▾'));
             shead.appendChild(el('span', 'acct-meta', stList.length + ' 種物品'));
             shead.addEventListener('click', function () {
