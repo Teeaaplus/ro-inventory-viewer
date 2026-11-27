@@ -53,14 +53,30 @@ JOB_MAP = {
 _LAST_REQ_TS = [0.0]
 
 
-def _pace_request():
+class SyncCancelled(Exception):
+    """使用者手動中止同步。"""
+
+
+def _sleep_cancelable(seconds, stop_event=None):
+    if stop_event is not None:
+        if stop_event.is_set():
+            raise SyncCancelled('使用者已手動停止同步')
+        if seconds > 0 and stop_event.wait(seconds):
+            raise SyncCancelled('使用者已手動停止同步')
+    elif seconds > 0:
+        time.sleep(seconds)
+
+
+def _pace_request(stop_event=None):
     """同帳號內請求節流：至少間隔 REQ_GAP_MIN～REQ_GAP_MAX 秒（含隨機抖動）。"""
+    if stop_event is not None and stop_event.is_set():
+        raise SyncCancelled('使用者已手動停止同步')
     lo = max(0.0, REQ_GAP_MIN)
     hi = max(lo, REQ_GAP_MAX)
     gap = random.uniform(lo, hi)
     wait = _LAST_REQ_TS[0] + gap - time.time()
     if wait > 0:
-        time.sleep(wait)
+        _sleep_cancelable(wait, stop_event)
 
 
 def _mark_request_done():
@@ -105,8 +121,9 @@ def load_accounts_config(path=ACCOUNTS_FILE):
     return accounts, labels
 
 
-def _normalize_items(raw_items, names_map):
+def _normalize_items(raw_items, names_map, equipped_uids=None):
     agg = {}
+    eq_set = set(equipped_uids or ())
     for it in raw_items or []:
         if not isinstance(it, dict):
             continue
@@ -116,34 +133,54 @@ def _normalize_items(raw_items, names_map):
         iid = int(iid)
         qty = int(it.get('qty') or it.get('count') or it.get('amount') or 1)
         name = it.get('name') or names_map.get(iid) or str(iid)
-        if iid not in agg:
-            agg[iid] = {'itemId': iid, 'name': name, 'count': 0}
-        agg[iid]['count'] += qty
-    return sorted(agg.values(), key=lambda x: (-x['count'], x['itemId']))
+        refine = int(it.get('refine') or 0)
+        cards = tuple(sorted(int(c) for c in (it.get('cards') or []) if c is not None))
+        uid = it.get('uid')
+        equipped = bool(it.get('equipped') or (uid is not None and uid in eq_set))
+        key = (iid, refine, cards, equipped)
+        if key not in agg:
+            rec = {'itemId': iid, 'name': name, 'count': 0}
+            if refine > 0:
+                rec['refine'] = refine
+            if cards:
+                rec['cards'] = list(cards)
+            if equipped:
+                rec['equipped'] = True
+            agg[key] = rec
+        agg[key]['count'] += qty
+    return sorted(
+        agg.values(),
+        key=lambda x: (-x['count'], x['itemId'], -(x.get('refine') or 0), tuple(x.get('cards') or ())),
+    )
 
 
 class _AccountSession:
     """單一帳號的慢速唯讀 Session（沿用 cookie，僅 401 時最多登入 1 次，絕不重試）。"""
 
-    def __init__(self, acc):
+    def __init__(self, acc, stop_event=None):
         self.acc = acc
+        self.stop_event = stop_event
         self.netfail = 0
 
     def get(self, path, want=None):
         for attempt in (0, 1):
-            _pace_request()
+            _pace_request(self.stop_event)
             code, js, raw, curl_err = auth.req_http(self.acc, 'GET', path)
             _mark_request_done()
+            if self.stop_event is not None and self.stop_event.is_set():
+                raise SyncCancelled('使用者已手動停止同步')
             kind = auth.classify(code, js, raw, want=want)
             if kind == 'ok':
                 self.netfail = 0
                 return js
             if kind == 'unauth' and attempt == 0:
-                _pace_request()
+                _pace_request(self.stop_event)
                 try:
                     auth.login_once(self.acc)
                 finally:
                     _mark_request_done()
+                if self.stop_event is not None and self.stop_event.is_set():
+                    raise SyncCancelled('使用者已手動停止同步')
                 continue
             if kind == 'fail' and js is None:
                 self.netfail += 1
@@ -152,9 +189,9 @@ class _AccountSession:
         raise auth.AccountFail(f'讀取 {path} 失敗', fatal=True)
 
 
-def fetch_account(acc, char_map, label, names_map, on_status=None):
+def fetch_account(acc, char_map, label, names_map, on_status=None, stop_event=None):
     """慢速唯讀抓取單一帳號：先倉庫（沿用 cookie），再角色清單與各角色背包。"""
-    sess = _AccountSession(acc)
+    sess = _AccountSession(acc, stop_event=stop_event)
 
     # 1. 先讀倉庫（沿用 cookie；僅 UNAUTHENTICATED 才登入 1 次）
     if on_status:
@@ -209,13 +246,14 @@ def fetch_account(acc, char_map, label, names_map, on_status=None):
             continue
         consec_fail = 0
         ch_info = body.get('character') or {}
+        eq_uids = set((body.get('equipment') or {}).values())
         job_name = _translate_job(ch_info.get('jobName') or ch_info.get('job')) or job_by_id.get(cid, '')
         characters.append({
             'name': ch_info.get('name') or cname,
             'jobName': job_name,
             'map': body.get('mapId') or ch_info.get('mapId') or '',
             'zeny': int(ch_info.get('zeny') or 0),
-            'inventory': _normalize_items(body.get('inventory'), names_map),
+            'inventory': _normalize_items(body.get('inventory'), names_map, equipped_uids=eq_uids),
         })
 
     return {
@@ -226,7 +264,7 @@ def fetch_account(acc, char_map, label, names_map, on_status=None):
     }, sess.netfail
 
 
-def sync_accounts(targets, accounts, labels, names_map, on_status=None, on_done=None, prev_file=OUT_FILE):
+def sync_accounts(targets, accounts, labels, names_map, on_status=None, on_done=None, prev_file=OUT_FILE, stop_event=None):
     """慢速同步多個帳號：帳間隨機等 25～35 秒、遇風控 StopRun 立刻全停、不覆蓋舊資料。"""
     auth.reset_login_guard()
     order = list(targets)
@@ -238,6 +276,8 @@ def sync_accounts(targets, accounts, labels, names_map, on_status=None, on_done=
     netbad = 0
 
     for idx, acc in enumerate(order, 1):
+        if stop_event is not None and stop_event.is_set():
+            raise SyncCancelled('使用者已手動停止同步')
         if idx > 1:
             lo = max(0.0, ACC_GAP_MIN)
             hi = max(lo, ACC_GAP_MAX)
@@ -248,18 +288,19 @@ def sync_accounts(targets, accounts, labels, names_map, on_status=None, on_done=
                     on_status(msg)
                 else:
                     print(f'[sync] {msg}', flush=True)
-                time.sleep(wait_sec)
+                _sleep_cancelable(wait_sec, stop_event)
 
         disp = labels.get(acc) or acc
         if on_status:
             on_status(f'正在同步第 {idx}/{len(order)} 個帳號：{disp} …')
         try:
             acct_obj, acc_netfail = fetch_account(
-                acc, accounts.get(acc), labels.get(acc), names_map, on_status=on_status
+                acc, accounts.get(acc), labels.get(acc), names_map,
+                on_status=on_status, stop_event=stop_event,
             )
             results_by_id[acc] = acct_obj
             netbad = (netbad + 1) if acc_netfail >= 2 else 0
-        except auth.StopRun:
+        except (auth.StopRun, SyncCancelled):
             raise
         except (auth.AccountFail, FileNotFoundError, KeyError) as e:
             err_msg = f'{disp}：{e}'

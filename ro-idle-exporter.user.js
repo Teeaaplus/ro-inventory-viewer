@@ -10,8 +10,32 @@
 (function () {
   'use strict';
 
-  const SLEEP_MS = 3000; // 低頻保護：每次 API 請求間隔 3 秒
+  const GAP_MIN_MS = 2200; // 低頻隨機節流：2.2～3.4 秒
+  const GAP_MAX_MS = 3400;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const jitterSleep = () => sleep(GAP_MIN_MS + Math.floor(Math.random() * (GAP_MAX_MS - GAP_MIN_MS)));
+
+  const JOB_MAP = {
+    novice: '初心者', super_novice: '超級初心者', high_novice: '轉生初心者',
+    swordman: '劍士', swordsman: '劍士', knight: '騎士', crusader: '十字軍',
+    lord_knight: '騎士領主', paladin: '聖殿十字軍',
+    mage: '魔法師', wizard: '巫師', sage: '賢者',
+    high_wizard: '超魔導師', professor: '智者', scholar: '智者',
+    archer: '弓箭手', hunter: '獵人', bard: '詩人', dancer: '舞孃',
+    sniper: '神射手', clown: '搞笑藝人', gypsy: '冷豔舞姬',
+    acolyte: '服事', priest: '祭司', monk: '武僧',
+    high_priest: '神官', champion: '武宗',
+    merchant: '商人', blacksmith: '鐵匠', alchemist: '鍊金術師',
+    whitesmith: '神工匠', creator: '創造者',
+    thief: '盜賊', assassin: '刺客', rogue: '流氓',
+    assassin_cross: '十字刺客', stalker: '神行無蹤',
+  };
+
+  function translateJob(raw) {
+    if (!raw) return '';
+    const s = String(raw).trim();
+    return JOB_MAP[s] || JOB_MAP[s.toLowerCase()] || s;
+  }
 
   async function apiGet(path) {
     const res = await fetch(path, {
@@ -22,12 +46,16 @@
         'Accept': 'application/json',
       },
     });
+    if (res.status === 403 || res.status === 429 || res.status === 451) {
+      throw new Error(`HTTP ${res.status}（疑似風控或頻率限制，已立即停止）`);
+    }
     if (!res.ok) throw new Error(`HTTP ${res.status} (${path})`);
     return res.json();
   }
 
-  function normalizeItems(rawList) {
-    const byId = new Map();
+  function normalizeItems(rawList, eqUids) {
+    const eqSet = new Set(eqUids || []);
+    const byKey = new Map();
     for (const it of rawList || []) {
       if (!it || typeof it !== 'object') continue;
       const iid = it.itemId ?? it.id;
@@ -35,12 +63,20 @@
       const numId = Number(iid);
       const qty = Number(it.qty ?? it.count ?? it.amount ?? 1) || 1;
       const name = it.name ? String(it.name) : '';
-      if (!byId.has(numId)) {
-        byId.set(numId, { itemId: numId, name, count: 0 });
+      const refine = Number(it.refine || 0) || 0;
+      const cards = Array.isArray(it.cards) ? it.cards.filter((c) => c != null).map(Number).sort((a, b) => a - b) : [];
+      const equipped = Boolean(it.equipped || (it.uid != null && eqSet.has(it.uid)));
+      const key = `${numId}|${refine}|${cards.join(',')}|${equipped ? 1 : 0}`;
+      if (!byKey.has(key)) {
+        const rec = { itemId: numId, name, count: 0 };
+        if (refine > 0) rec.refine = refine;
+        if (cards.length) rec.cards = cards;
+        if (equipped) rec.equipped = true;
+        byKey.set(key, rec);
       }
-      byId.get(numId).count += qty;
+      byKey.get(key).count += qty;
     }
-    return Array.from(byId.values()).sort((a, b) => b.count - a.count || a.itemId - b.itemId);
+    return Array.from(byKey.values()).sort((a, b) => b.count - a.count || a.itemId - b.itemId);
   }
 
   function formatNow() {
@@ -96,7 +132,12 @@
       btn.style.opacity = '0.85';
 
       try {
+        btn.textContent = '⏳ 讀取帳號倉庫…';
+        const stRes = await apiGet('/api/storage');
+        const stItems = normalizeItems(stRes && stRes.storage ? stRes.storage.items : []);
+
         btn.textContent = '⏳ 讀取角色清單…';
+        await jitterSleep();
         const chRes = await apiGet('/api/characters');
         const charsRaw = Array.isArray(chRes) ? chRes : (chRes && Array.isArray(chRes.characters) ? chRes.characters : []);
         if (!charsRaw.length) {
@@ -109,23 +150,19 @@
           const cid = c.id;
           const cname = c.name || `角色${cid}`;
           btn.textContent = `⏳ 讀取角色 ${i + 1}/${charsRaw.length}（${cname}）…`;
-          await sleep(SLEEP_MS);
+          await jitterSleep();
           const snapRes = await apiGet(`/api/characters/${cid}?deferCatchup=1`);
           const body = (snapRes && snapRes.snapshot) ? snapRes.snapshot : (snapRes || {});
           const chInfo = body.character || {};
+          const eqUids = Object.values(body.equipment || {});
           characters.push({
             name: chInfo.name || cname,
-            jobName: chInfo.jobName || chInfo.job || c.jobName || c.job || '',
+            jobName: translateJob(chInfo.jobName || chInfo.job || c.jobName || c.job || ''),
             map: body.mapId || chInfo.mapId || '',
             zeny: Number(chInfo.zeny ?? c.zeny ?? 0) || 0,
-            inventory: normalizeItems(body.inventory),
+            inventory: normalizeItems(body.inventory, eqUids),
           });
         }
-
-        btn.textContent = '⏳ 讀取帳號倉庫…';
-        await sleep(SLEEP_MS);
-        const stRes = await apiGet('/api/storage');
-        const stItems = normalizeItems(stRes && stRes.storage ? stRes.storage.items : []);
 
         const payload = {
           updatedAt: formatNow(),

@@ -17,11 +17,12 @@
 | 檔案 | 說明 |
 |---|---|
 | `start.bat` / `start.command` | Windows / macOS 雙擊一鍵啟動腳本 |
-| `server.py` | 本機 `127.0.0.1` 網頁伺服器（含隨機 CSRF Token、絕不回傳密碼） |
-| `dashboard.html` | 庫存儀表板（內建 3 帳號 4/4/6 角色示範資料＋1,195 筆物品名稱＋書籤安裝器） |
+| `server.py` | 本機 `127.0.0.1` 網頁伺服器（含隨機 CSRF Token、停止同步端點、絕不回傳密碼） |
+| `dashboard.html` | 庫存儀表板（支援精煉／插卡／裝備中標示、停止同步按鈕、中文職業對照、書籤安裝器） |
 | `login.py` | 唯讀帳號登入介面（嚴格唯讀防線、stdin 傳密碼、cookie `0600`、每帳最多登入 1 次、HTTP 403/429／擋頁急停） |
 | `sync_inventory.py` | 多帳號慢速唯讀抓取器（同帳 2.0～3.2 秒隨機節流、帳間 25～35 秒隨機等待、連續失敗熔斷、不覆蓋舊檔） |
-| `ro-idle-exporter.user.js` | 選配：Tampermonkey 油猴一鍵匯出腳本 |
+| `ro-idle-exporter.user.js` | 選配：Tampermonkey 油猴一鍵匯出腳本（含精煉／插卡／中文職業對照與 403/429 急停） |
 | `accounts.example.json` / `passwords.example.json` | 帳號與密碼範本（實際檔案已列入 `.gitignore`） |
 | `item_names.json` / `sample_inventory.json` | 公開物品對照表與範例資料 |
 | `test_viewer.py` | 單元與本機伺服器整合測試 |
+| `LICENSE` | MIT 授權條款 |

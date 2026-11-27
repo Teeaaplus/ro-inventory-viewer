@@ -101,7 +101,7 @@ with tempfile.TemporaryDirectory() as td:
             assert '帳號或密碼錯誤' in str(e), str(e)
             assert len(hit) == 2, f'Expected 1 GET + 1 login, got {len(hit)}'
 
-        # 2e. Multi-account sync: cookie reuse (0 login), 25-35s gap between accounts, job translation
+        # 2e. Multi-account sync: cookie reuse (0 login), 25-35s gap between accounts, job translation, refine/cards/equipped
         sleeps.clear()
         sync_inventory._LAST_REQ_TS[0] = 0.0
         login_calls = []
@@ -111,11 +111,11 @@ with tempfile.TemporaryDirectory() as td:
                 login_calls.append(url)
                 out = '{"ok": true}\n__HTTP__200'
             elif url.endswith('/api/storage'):
-                out = '{"storage":{"items":[{"itemId":508,"qty":10}]}}\n__HTTP__200'
+                out = '{"storage":{"items":[{"itemId":508,"qty":10},{"itemId":2316,"qty":1,"refine":7,"cards":[4031]},{"itemId":2316,"qty":2,"refine":0}]}}\n__HTTP__200'
             elif url.endswith('/api/characters'):
                 out = '{"characters":[{"id":1,"name":"小騎","job":"lord_knight"}]}\n__HTTP__200'
             else:
-                out = '{"snapshot":{"mapId":"prontera","character":{"name":"小騎","zeny":12345},"inventory":[{"itemId":508,"qty":2}]}}\n__HTTP__200'
+                out = '{"snapshot":{"mapId":"prontera","character":{"name":"小騎","zeny":12345},"equipment":{"armor":"u1"},"inventory":[{"uid":"u1","itemId":2316,"qty":1,"refine":7,"cards":[4031]},{"uid":"u2","itemId":2316,"qty":1}]}}\n__HTTP__200'
             class R:
                 stdout = out
                 returncode = 0
@@ -126,20 +126,39 @@ with tempfile.TemporaryDirectory() as td:
             ['acc1', 'acc2'],
             {'acc1': {}, 'acc2': {}},
             {'acc1': '一號', 'acc2': '二號'},
-            {508: '黃色藥草'},
+            {508: '黃色藥草', 2316: '鋼鐵鎧甲', 4031: '大嘴鳥卡片'},
             prev_file=os.path.join(td, 'none.json'),
         )
         assert not errs, errs
         assert len(login_calls) == 0, f'Valid cookie should not login, got {login_calls}'
         assert [a['id'] for a in out_accts] == ['acc1', 'acc2']
         assert out_accts[0]['characters'][0]['jobName'] == '騎士領主'
+        # Verify +7 carded armor and +0 armor stay separated in storage & equipped flag is preserved
+        armors_st = [x for x in out_accts[0]['storage'] if x['itemId'] == 2316]
+        assert len(armors_st) == 2, armors_st
+        assert any(x.get('refine') == 7 and x.get('cards') == [4031] for x in armors_st), armors_st
+        armors_inv = [x for x in out_accts[0]['characters'][0]['inventory'] if x['itemId'] == 2316]
+        assert len(armors_inv) == 2 and any(x.get('equipped') is True for x in armors_inv), armors_inv
         acc_gaps = [s for s in sleeps if 25.0 <= s <= 35.0]
         assert len(acc_gaps) == 1, f'Expected 1 account gap in 25-35s, got sleeps={sleeps}'
+
+        # 2f. Cancel event interrupts sync cleanly without overwriting data
+        import threading as _th
+        cancel_ev = _th.Event()
+        cancel_ev.set()
+        try:
+            sync_inventory.sync_accounts(
+                ['acc1'], {'acc1': {}}, {'acc1': '一號'}, {}, stop_event=cancel_ev
+            )
+            raise AssertionError('Expected SyncCancelled when stop_event is set')
+        except sync_inventory.SyncCancelled:
+            pass
     finally:
         subprocess.run = orig_run
         time.sleep = orig_sleep
 
-# 3. Verify .gitignore protects sensitive files, script line endings, & optional env-based leak scan
+# 3. Verify .gitignore protects sensitive files, LICENSE exists, script line endings, & optional env-based leak scan
+assert os.path.isfile(os.path.join(ROOT, 'LICENSE')), 'Missing LICENSE file'
 gitignore = open(os.path.join(ROOT, '.gitignore'), encoding='utf-8').read()
 for must_ignore in ('accounts.json', 'passwords.json', 'cookies/', 'inventory.json'):
     assert must_ignore in gitignore, f'Missing {must_ignore} in .gitignore'
@@ -201,6 +220,19 @@ with tempfile.TemporaryDirectory() as td:
         res = json.loads(urllib.request.urlopen(req_ok).read().decode('utf-8'))
         assert len(res['accounts']) == 1 and res['accounts'][0]['hasPassword'] is True
         assert 'TOP_SECRET_PW' not in json.dumps(res)
+        # POST /api/sync/stop requires CSRF and returns 200 with valid token
+        req_stop_bad = urllib.request.Request(base + '/api/sync/stop', data=b'{}', method='POST')
+        try:
+            urllib.request.urlopen(req_stop_bad)
+            raise AssertionError('Expected 403 on /api/sync/stop without CSRF')
+        except urllib.error.HTTPError as e:
+            assert e.code == 403
+        req_stop_ok = urllib.request.Request(
+            base + '/api/sync/stop', data=b'{}',
+            headers={'X-CSRF-Token': srv_mod.CSRF_TOKEN}, method='POST',
+        )
+        st_stop = json.loads(urllib.request.urlopen(req_stop_ok).read().decode('utf-8'))
+        assert st_stop.get('running') is False
     finally:
         httpd.shutdown()
         httpd.server_close()

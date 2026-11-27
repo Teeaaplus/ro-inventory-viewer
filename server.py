@@ -29,6 +29,7 @@ DEFAULT_PORT = int(os.environ.get('RO_VIEWER_PORT', '8765'))
 CSRF_TOKEN = secrets.token_hex(16)
 
 _SYNC_LOCK = threading.Lock()
+_SYNC_STOP = threading.Event()
 _SYNC_STATE = {
     'running': False,
     'message': '尚未同步',
@@ -133,6 +134,7 @@ def _run_sync_worker():
             on_status=_on_status,
             on_done=_on_done,
             prev_file=sync_mod.OUT_FILE,
+            stop_event=_SYNC_STOP,
         )
         now_s = datetime.datetime.now().strftime('%Y-%m-%d %H:%M')
         payload = {'updatedAt': now_s, 'accounts': out_accounts}
@@ -140,12 +142,21 @@ def _run_sync_worker():
         done_msg = f'同步完成（{len(out_accounts)} 個帳號，更新時間 {now_s}）'
         if partial_errors:
             done_msg += f'；部分帳號跳過：{"；".join(partial_errors[:2])}'
+        print(f'[sync] {datetime.datetime.now().strftime("%H:%M:%S")} {done_msg}', flush=True)
         with _SYNC_LOCK:
             _SYNC_STATE.update({
                 'running': False,
                 'message': done_msg,
                 'updatedAt': now_s,
                 'error': '',
+            })
+    except sync_mod.SyncCancelled:
+        print(f'[sync] {datetime.datetime.now().strftime("%H:%M:%S")} 使用者已手動停止同步（未覆蓋舊資料）', flush=True)
+        with _SYNC_LOCK:
+            _SYNC_STATE.update({
+                'running': False,
+                'error': 'cancelled',
+                'message': '已手動停止同步（未覆蓋舊資料）',
             })
     except auth.StopRun as e:
         print(f'[sync] STOP 疑似風控／限制，已立即中止：{e}', flush=True)
@@ -169,6 +180,7 @@ def _start_sync():
     with _SYNC_LOCK:
         if _SYNC_STATE['running']:
             return False, dict(_SYNC_STATE)
+        _SYNC_STOP.clear()
         _SYNC_STATE.update({
             'running': True,
             'message': '準備開始同步…',
@@ -179,6 +191,15 @@ def _start_sync():
     t = threading.Thread(target=_run_sync_worker, daemon=True)
     t.start()
     return True, dict(_SYNC_STATE)
+
+
+def _stop_sync():
+    with _SYNC_LOCK:
+        if not _SYNC_STATE['running']:
+            return dict(_SYNC_STATE)
+        _SYNC_STOP.set()
+        _SYNC_STATE['message'] = '正在停止同步…'
+        return dict(_SYNC_STATE)
 
 
 class ViewerHandler(http.server.BaseHTTPRequestHandler):
@@ -267,6 +288,10 @@ class ViewerHandler(http.server.BaseHTTPRequestHandler):
         if path == '/api/sync':
             started, st = _start_sync()
             self._send_json(202 if started else 409, st)
+            return
+        if path == '/api/sync/stop':
+            st = _stop_sync()
+            self._send_json(200, st)
             return
         self._send_json(404, {'error': 'not found'})
 
