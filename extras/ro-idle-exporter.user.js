@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RO-Idle 庫存一鍵匯出器（唯讀）
 // @namespace    ro-inventory-viewer
-// @version      1.1.1
+// @version      1.2.0
 // @description  在已登入的 ro-idle.app 頁面新增「匯出庫存」按鈕，唯讀抓取角色背包與倉庫並下載成 JSON（免密碼、免裝 Python）
 // @match        https://ro-idle.app/*
 // @grant        none
@@ -53,19 +53,39 @@
     return res.json();
   }
 
+  function hashAccountId(raw) {
+    let h = 2166136261;
+    for (let i = 0; i < raw.length; i++) {
+      h ^= raw.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0).toString(16).padStart(8, '0');
+  }
+
+  function makeAccountId(acctName) {
+    const safeBase = acctName.replace(/[^\w\u4e00-\u9fff-]/g, '_') || 'account';
+    return `${safeBase}_${hashAccountId(acctName)}`;
+  }
+
   function normalizeItems(rawList, eqUids) {
-    const eqSet = new Set(eqUids || []);
+    const eqSet = new Set((eqUids || []).filter((u) => typeof u === 'string' || typeof u === 'number'));
     const byKey = new Map();
     for (const it of rawList || []) {
       if (!it || typeof it !== 'object') continue;
       const iid = it.itemId ?? it.id;
       if (iid == null) continue;
       const numId = Number(iid);
-      const qty = Number(it.qty ?? it.count ?? it.amount ?? 1) || 1;
+      if (!Number.isInteger(numId) || numId <= 0) continue;
+      const rawQty = Number(it.qty ?? it.count ?? it.amount ?? 1);
+      const qty = Number.isFinite(rawQty) && rawQty >= 0 ? rawQty : 1;
+      if (qty === 0) continue;
       const name = it.name ? String(it.name) : '';
-      const refine = Number(it.refine || 0) || 0;
-      const cards = Array.isArray(it.cards) ? it.cards.filter((c) => c != null).map(Number).sort((a, b) => a - b) : [];
-      const equipped = Boolean(it.equipped || (it.uid != null && eqSet.has(it.uid)));
+      const rawRef = Number(it.refine ?? 0);
+      const refine = Number.isFinite(rawRef) && rawRef > 0 ? Math.floor(rawRef) : 0;
+      const cards = Array.isArray(it.cards)
+        ? it.cards.map(Number).filter((c) => Number.isInteger(c) && c > 0).sort((a, b) => a - b)
+        : [];
+      const equipped = Boolean(it.equipped || ((typeof it.uid === 'string' || typeof it.uid === 'number') && eqSet.has(it.uid)));
       const key = `${numId}|${refine}|${cards.join(',')}|${equipped ? 1 : 0}`;
       if (!byKey.has(key)) {
         const rec = { itemId: numId, name, count: 0 };
@@ -125,7 +145,7 @@
       const label = window.prompt('請輸入這個帳號的顯示名稱（可任意取名，用於儀表板區分）：', '我的帳號');
       if (label === null) return;
       const acctName = label.trim() || '我的帳號';
-      const acctId = acctName.replace(/[^\w\u4e00-\u9fff-]/g, '_') || 'account';
+      const acctId = makeAccountId(acctName);
 
       running = true;
       btn.disabled = true;
@@ -171,6 +191,7 @@
 
         const payload = {
           updatedAt: formatNow(),
+          source: 'export',
           accounts: [
             {
               id: acctId,

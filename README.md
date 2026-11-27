@@ -20,15 +20,20 @@
 
 ![RO 庫存檢視器帳號與角色預覽](docs/preview-characters.jpg)
 
-## 快速上手（電腦版：網頁設定＋一鍵同步）
+## 使用方式
+
+### 方式一：免密碼瀏覽器匯出（推薦，不需儲存帳密）
+
+1. 在瀏覽器安裝 Tampermonkey 後匯入 `extras/ro-idle-exporter.user.js`。
+2. 到已登入的 `https://ro-idle.app/` 點右下角「匯出庫存」下載 JSON（全程不需輸入密碼，直接使用現有登入狀態）。
+3. 直接雙擊 `dashboard.html`，點右上角 **「載入庫存檔（可多選）」** 即可合併檢視多個帳號。
+
+### 方式二：本機網頁一鍵同步（進階）
 
 1. 下載並解壓本專案（需先安裝 Python 3，免 `pip install`）。
 2. **Windows 雙擊 `start.bat`**（macOS 雙擊 `start.command`），會自動在本機 `127.0.0.1` 啟動並打開瀏覽器（預設先顯示 3 帳號／14 角色示範資料）。
-3. 點右上角 **「帳號設定」** 填入自己的遊戲帳號與密碼 → 點 **「立即同步」** 即可全自動抓取並更新畫面。
-
-## 替代方式（免裝 Python／免存密碼：油猴腳本匯出）
-
-在瀏覽器安裝 Tampermonkey 後匯入 `extras/ro-idle-exporter.user.js` → 到已登入的 `https://ro-idle.app/` 點右下角「匯出庫存」下載 JSON（免給密碼），再直接雙擊 `dashboard.html` 點「載入庫存檔（可多選）」檢視。
+3. 點右上角 **「帳號設定」** 填入遊戲帳號與密碼（Windows 會自動以系統 **DPAPI** 加密存於本機） → 點 **「立即同步」** 即可慢速唯讀抓取並更新畫面。
+4. 同步兩次以上後，上方會自動出現 **「庫存變動」** 面板，可直接比對上次與本次的 Zeny 與物品增減；「倉庫總覽」亦支援 **含角色背包** 與 **精煉／已插卡／裝備中** 複合篩選。
 
 ## 檔案結構
 
@@ -58,7 +63,10 @@ ro-inventory-viewer/
 
 ## 安全與使用提醒
 
-- **本機密碼儲存**：`passwords.json` 與 `cookies/` 在 macOS／Linux 會設為 `0600`（僅目前使用者可讀），但 **Windows 檔案系統不支援 POSIX `chmod 0600`**，密碼以明文存在本機磁碟，請勿在公用電腦使用自動同步（公用電腦請改用免密碼的 `extras/ro-idle-exporter.user.js` 匯出）。
+- **本機密碼儲存**：
+  - **Windows**：`passwords.json` 內的密碼會透過 Windows 原生 **DPAPI（`CryptProtectData`）** 加密儲存，僅限同一台電腦與同一個 Windows 使用者帳號可解密（既有明文檔會在下次儲存時自動平滑升級為密文）。
+  - **macOS／Linux**：`passwords.json` 與 `cookies/` 建檔即設為 `0600`（僅目前使用者可讀）。
+  - 在公用電腦上仍建議改用免密碼的 `extras/ro-idle-exporter.user.js` 匯出模式。
 - **DNS Rebinding 與 CSRF 防護**：本機伺服器僅監聽 `127.0.0.1`，所有請求都會檢查 `Host` 標頭，寫入／同步 `POST` 皆須驗證隨機 `X-CSRF-Token` 與 `Origin`；移除帳號時也會同步刪除對應的本機 cookie 檔。
 - **服務條款提醒**：自動登入與資料抓取是否符合 `ro-idle.app` 的使用規範，請自行確認並審慎評估風險。
 

@@ -81,7 +81,11 @@ def _get_accounts_summary():
             'charCount': len(chars) if isinstance(chars, dict) else 0,
             'hasPassword': bool(pw_cfg.get(acc_id)) or has_default_pw,
         })
-    return {'accounts': rows, 'hasDefaultPassword': has_default_pw}
+    return {
+        'accounts': rows,
+        'hasDefaultPassword': has_default_pw,
+        'dpapiEncrypted': auth.dpapi_supported(),
+    }
 
 
 def _save_account(payload):
@@ -109,8 +113,10 @@ def _save_account(payload):
         elif acc_id in acc_cfg['labels']:
             del acc_cfg['labels'][acc_id]
         if password:
-            pw_cfg[acc_id] = password
+            pw_cfg[acc_id] = auth.protect_password(password)
 
+    # 在 Windows 上順手將既有的明文密碼平滑升級為 DPAPI 密文
+    pw_cfg = auth.protect_password_dict(pw_cfg)
     _write_json(sync_mod.ACCOUNTS_FILE, acc_cfg)
     _write_json(auth.PASS_FILE, pw_cfg, mode=0o600)
     return _get_accounts_summary()
@@ -135,7 +141,7 @@ def _run_sync_worker():
             with _SYNC_LOCK:
                 _SYNC_STATE['done'] = n
 
-        out_accounts, partial_errors = sync_mod.sync_accounts(
+        out_accounts, partial_errors, carried_ids = sync_mod.sync_accounts(
             targets, accounts, labels, names_map,
             on_status=_on_status,
             on_done=_on_done,
@@ -143,7 +149,12 @@ def _run_sync_worker():
             stop_event=_SYNC_STOP,
         )
         now_s = datetime.datetime.now().strftime('%Y-%m-%d %H:%M')
-        payload = {'updatedAt': now_s, 'accounts': out_accounts}
+        payload = {'updatedAt': now_s, 'source': 'sync', 'accounts': out_accounts}
+        if partial_errors:
+            payload['partialErrors'] = partial_errors
+        if carried_ids:
+            payload['carriedAccounts'] = carried_ids
+        sync_mod.save_prev_snapshot(sync_mod.OUT_FILE, sync_mod.PREV_FILE)
         sync_mod.write_atomic(sync_mod.OUT_FILE, payload)
         done_msg = f'同步完成（{len(out_accounts)} 個帳號，更新時間 {now_s}）'
         if partial_errors:
@@ -295,6 +306,15 @@ class ViewerHandler(http.server.BaseHTTPRequestHandler):
         if path == '/api/item-names':
             names = sync_mod.load_item_names()
             self._send_json(200, {str(k): v for k, v in names.items()})
+            return
+        if path == '/api/diff':
+            prev = _read_json(sync_mod.PREV_FILE, None)
+            curr = _read_json(sync_mod.OUT_FILE, None)
+            if prev and curr and not curr.get('isDemo'):
+                names = sync_mod.load_item_names()
+                self._send_json(200, sync_mod.compute_inventory_diff(prev, curr, names))
+            else:
+                self._send_json(200, {'available': False})
             return
         if path == '/api/sync/status':
             with _SYNC_LOCK:

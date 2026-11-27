@@ -77,12 +77,14 @@ class TestViewerCore(unittest.TestCase):
             [
                 {'uid': 'u1', 'itemId': '2316', 'qty': 'bad', 'refine': '7', 'cards': [4031, {'bad': 1}, 'oops']},
                 {'uid': {'unhashable': 1}, 'itemId': 508, 'qty': 3, 'refine': 'not_num', 'cards': 'not_list'},
+                {'itemId': 501, 'qty': 0},
                 {'itemId': 'invalid_id', 'qty': 1},
             ],
-            {2316: '鋼鐵鎧甲', 508: '黃色藥草'},
+            {2316: '鋼鐵鎧甲', 508: '黃色藥草', 501: '紅色藥水'},
             equipped_uids=uids,
         )
         self.assertEqual(len(items), 2)
+        self.assertFalse(any(x['itemId'] == 501 for x in items))
         armor = [x for x in items if x['itemId'] == 2316][0]
         self.assertEqual(armor['count'], 1)
         self.assertEqual(armor['refine'], 7)
@@ -182,7 +184,7 @@ class TestViewerCore(unittest.TestCase):
                         stderr = ''
                     return R()
                 subprocess.run = fake_ok
-                out_accts, errs = sync_inventory.sync_accounts(
+                out_accts, errs, carried = sync_inventory.sync_accounts(
                     ['acc1', 'acc2'],
                     {'acc1': {}, 'acc2': {}},
                     {'acc1': '一號', 'acc2': '二號'},
@@ -190,6 +192,7 @@ class TestViewerCore(unittest.TestCase):
                     prev_file=os.path.join(td, 'none.json'),
                 )
                 self.assertEqual(errs, [])
+                self.assertEqual(carried, [])
                 self.assertEqual(len(login_calls), 0)
                 self.assertEqual([a['id'] for a in out_accts], ['acc1', 'acc2'])
                 self.assertEqual(out_accts[0]['characters'][0]['jobName'], '騎士領主')
@@ -278,6 +281,83 @@ class TestViewerCore(unittest.TestCase):
             txt = f.read()
         self.assertIn(f'@version      {sync_inventory.APP_VERSION}', txt)
 
+    def test_dpapi_password_protection_and_legacy_compat(self):
+        # Legacy plaintext must always read back seamlessly
+        self.assertEqual(login.unprotect_password('legacy_plain_123'), 'legacy_plain_123')
+        if login.dpapi_supported():
+            enc = login.protect_password('MySecret!密碼123')
+            self.assertTrue(enc.startswith(login.DPAPI_PREFIX))
+            self.assertNotIn('MySecret', enc)
+            self.assertEqual(login.unprotect_password(enc), 'MySecret!密碼123')
+            # Double-protect must be idempotent
+            self.assertEqual(login.protect_password(enc), enc)
+
+    def test_inventory_diff_computation(self):
+        prev = {
+            'updatedAt': '2026-11-28 00:00',
+            'accounts': [{
+                'id': 'a1', 'name': '主帳',
+                'storage': [
+                    {'itemId': 508, 'name': '黃色藥草', 'count': 100},
+                    {'itemId': 2316, 'name': '鋼鐵鎧甲', 'count': 1, 'refine': 7, 'cards': [4031]},
+                ],
+                'characters': [
+                    {'name': '小騎', 'zeny': 100000, 'inventory': [{'itemId': 526, 'name': '蜂膠', 'count': 10}]},
+                ],
+            }],
+        }
+        curr = {
+            'updatedAt': '2026-11-28 01:00',
+            'accounts': [{
+                'id': 'a1', 'name': '主帳',
+                'storage': [
+                    {'itemId': 508, 'name': '黃色藥草', 'count': 80},
+                    {'itemId': 2316, 'name': '鋼鐵鎧甲', 'count': 1, 'refine': 7, 'cards': [4031]},
+                    {'itemId': 4079, 'name': '螳螂卡片', 'count': 2},
+                ],
+                'characters': [
+                    {'name': '小騎', 'zeny': 250000, 'inventory': [{'itemId': 526, 'name': '蜂膠', 'count': 35}]},
+                ],
+            }],
+        }
+        diff = sync_inventory.compute_inventory_diff(prev, curr)
+        self.assertTrue(diff['available'])
+        self.assertEqual(diff['zenyDelta'], 150000)
+        gained_ids = {x['itemId']: x['delta'] for x in diff['gained']}
+        lost_ids = {x['itemId']: x['delta'] for x in diff['lost']}
+        self.assertEqual(gained_ids, {526: 25, 4079: 2})
+        self.assertEqual(lost_ids, {508: -20})
+
+    def test_exporter_js_logic_if_node_available(self):
+        try:
+            r = subprocess.run(['node', '--version'], capture_output=True, text=True)
+            if r.returncode != 0:
+                self.skipTest('node not available')
+        except FileNotFoundError:
+            self.skipTest('node not available')
+        with open(os.path.join(ROOT, 'extras', 'ro-idle-exporter.user.js'), encoding='utf-8') as f:
+            src = f.read()
+        # Extract pure helpers (hashAccountId, makeAccountId, normalizeItems) and test edge cases
+        harness = (
+            "const fs = require('fs');\n"
+            "const src = fs.readFileSync(process.argv[1], 'utf8');\n"
+            "const m1 = src.match(/function hashAccountId[\\s\\S]*?function formatNow/);\n"
+            "if (!m1) throw new Error('helpers not found');\n"
+            "const code = m1[0].replace(/function formatNow$/, '') + '\\nreturn { makeAccountId, normalizeItems };';\n"
+            "const { makeAccountId, normalizeItems } = new Function(code)();\n"
+            "const idA = makeAccountId('主帳@1');\n"
+            "const idB = makeAccountId('主帳#1');\n"
+            "if (idA === idB) throw new Error('acctId collision: ' + idA);\n"
+            "if (idA !== makeAccountId('主帳@1')) throw new Error('acctId not deterministic');\n"
+            "const items = normalizeItems([{itemId: 501, qty: 0}, {itemId: -5, qty: 2}, {itemId: 1.5, qty: 2}, {itemId: 508, qty: 3}], []);\n"
+            "if (items.length !== 1 || items[0].itemId !== 508 || items[0].count !== 3) throw new Error('bad normalize: ' + JSON.stringify(items));\n"
+        )
+        r = subprocess.run(
+            ['node', '-e', harness, os.path.join(ROOT, 'extras', 'ro-idle-exporter.user.js')],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+
     def test_auto_refresh_items_when_unknown_and_stale(self):
         with tempfile.TemporaryDirectory() as td:
             cache_p = os.path.join(td, 'item_names_cache.json')
@@ -364,10 +444,12 @@ class TestLiveLocalServer(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             orig_acc = sync_inventory.ACCOUNTS_FILE
             orig_out = sync_inventory.OUT_FILE
+            orig_prev = sync_inventory.PREV_FILE
             orig_pw = login.PASS_FILE
             orig_ck = login.COOKIE_DIR
             sync_inventory.ACCOUNTS_FILE = os.path.join(td, 'accounts.json')
             sync_inventory.OUT_FILE = os.path.join(td, 'inventory.json')
+            sync_inventory.PREV_FILE = os.path.join(td, 'inventory_prev.json')
             login.PASS_FILE = os.path.join(td, 'passwords.json')
             login.COOKIE_DIR = os.path.join(td, 'cookies')
 
@@ -427,6 +509,12 @@ class TestLiveLocalServer(unittest.TestCase):
                 self.assertEqual(len(res['accounts']), 1)
                 self.assertTrue(res['accounts'][0]['hasPassword'])
                 self.assertNotIn('TOP_SECRET_PW', json.dumps(res))
+                if login.dpapi_supported():
+                    with open(login.PASS_FILE, encoding='utf-8') as f:
+                        pw_disk = json.load(f)
+                    self.assertTrue(pw_disk['a1'].startswith(login.DPAPI_PREFIX))
+                    self.assertNotIn('TOP_SECRET_PW', json.dumps(pw_disk))
+                    self.assertEqual(login._get_password('a1'), 'TOP_SECRET_PW')
 
                 ck_file = login._cookie_path('a1')
                 with open(ck_file, 'w', encoding='utf-8') as f:
@@ -443,7 +531,23 @@ class TestLiveLocalServer(unittest.TestCase):
                 self.assertEqual(res_del['accounts'], [])
                 self.assertFalse(os.path.isfile(ck_file))
 
-                # 5. GET /api/item-names returns item map, POST /api/items/refresh enforces cooldown, POST /api/sync/stop returns 200
+                # 5. GET /api/diff (unavailable when no prev, available when prev+curr exist)
+                d_none = json.loads(urllib.request.urlopen(base + '/api/diff').read().decode('utf-8'))
+                self.assertFalse(d_none['available'])
+                sync_inventory.write_atomic(sync_inventory.PREV_FILE, {
+                    'updatedAt': '2026-11-28 00:00',
+                    'accounts': [{'id': 'a1', 'storage': [{'itemId': 508, 'name': '黃色藥草', 'count': 5}], 'characters': [{'name': 'c1', 'zeny': 100, 'inventory': []}]}],
+                })
+                sync_inventory.write_atomic(sync_inventory.OUT_FILE, {
+                    'updatedAt': '2026-11-28 01:00',
+                    'accounts': [{'id': 'a1', 'storage': [{'itemId': 508, 'name': '黃色藥草', 'count': 12}], 'characters': [{'name': 'c1', 'zeny': 350, 'inventory': []}]}],
+                })
+                d_ok = json.loads(urllib.request.urlopen(base + '/api/diff').read().decode('utf-8'))
+                self.assertTrue(d_ok['available'])
+                self.assertEqual(d_ok['zenyDelta'], 250)
+                self.assertEqual(d_ok['gained'][0]['delta'], 7)
+
+                # 6. GET /api/item-names returns item map, POST /api/items/refresh enforces cooldown, POST /api/sync/stop returns 200
                 imap = json.loads(urllib.request.urlopen(base + '/api/item-names').read().decode('utf-8'))
                 self.assertGreater(len(imap), 1000)
 
@@ -480,6 +584,7 @@ class TestLiveLocalServer(unittest.TestCase):
                 httpd.server_close()
                 sync_inventory.ACCOUNTS_FILE = orig_acc
                 sync_inventory.OUT_FILE = orig_out
+                sync_inventory.PREV_FILE = orig_prev
                 login.PASS_FILE = orig_pw
                 login.COOKIE_DIR = orig_ck
 

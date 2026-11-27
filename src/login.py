@@ -8,16 +8,22 @@
 - 內建 login guard：每次執行每個帳號最多 POST /api/auth/login 一次，失敗不重試。
 - 內建風控急停（StopRun）：遇到 HTTP 403/429/451、非 JSON 擋頁、或封鎖／驗證／頻率限制字樣立刻中止。
 """
+import base64
+import ctypes
 import hashlib
 import json
 import os
 import re
 import subprocess
 
+if os.name == 'nt':
+    from ctypes import wintypes
+
 BASE_URL = os.environ.get('RO_BASE_URL', 'https://ro-idle.app')
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PASS_FILE = os.environ.get('RO_PASS_FILE', os.path.join(ROOT, 'passwords.json'))
 COOKIE_DIR = os.environ.get('RO_COOKIE_DIR', os.path.join(ROOT, 'cookies'))
+DPAPI_PREFIX = 'dpapi:'
 
 # 精準比對風控／封鎖／頻率限制／驗證字樣（避免誤中「背包容量限制」「裝備上鎖」等一般訊息）
 STOP_RE = re.compile(
@@ -45,6 +51,83 @@ class AccountFail(Exception):
         self.fatal = fatal
 
 
+def dpapi_supported():
+    """在 Windows 上檢查系統原生 DPAPI（CryptProtectData）是否可用。"""
+    if os.name != 'nt':
+        return False
+    try:
+        return hasattr(ctypes.windll, 'crypt32') and hasattr(ctypes.windll, 'kernel32')
+    except Exception:
+        return False
+
+
+if os.name == 'nt':
+    class _DATA_BLOB(ctypes.Structure):
+        _fields_ = [
+            ('cbData', wintypes.DWORD),
+            ('pbData', ctypes.POINTER(ctypes.c_char)),
+        ]
+
+
+def protect_password(plain_text):
+    """在 Windows 以目前使用者的 DPAPI 加密密碼；macOS/Linux 維持 0600 檔案權限保護。"""
+    s = str(plain_text or '')
+    if not s or s.startswith(DPAPI_PREFIX) or not dpapi_supported():
+        return s
+    raw = s.encode('utf-8')
+    buf = ctypes.create_string_buffer(raw, len(raw))
+    blob_in = _DATA_BLOB(len(raw), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+    blob_out = _DATA_BLOB()
+    # CRYPTPROTECT_UI_FORBIDDEN = 0x1
+    ok = ctypes.windll.crypt32.CryptProtectData(
+        ctypes.byref(blob_in), None, None, None, None, 0x1, ctypes.byref(blob_out)
+    )
+    if not ok:
+        raise RuntimeError('Windows DPAPI 加密失敗')
+    try:
+        cipher = ctypes.string_at(blob_out.pbData, blob_out.cbData)
+    finally:
+        ctypes.windll.kernel32.LocalFree(blob_out.pbData)
+    return DPAPI_PREFIX + base64.b64encode(cipher).decode('ascii')
+
+
+def unprotect_password(stored_val):
+    """解密 Windows DPAPI 密文；向下相容既有的明文密碼。"""
+    if not isinstance(stored_val, str) or not stored_val:
+        return ''
+    if not stored_val.startswith(DPAPI_PREFIX):
+        return stored_val
+    if not dpapi_supported():
+        raise RuntimeError('此密碼檔為 Windows DPAPI 加密格式，無法在非 Windows 系統解密，請重新輸入密碼')
+    cipher = base64.b64decode(stored_val[len(DPAPI_PREFIX):].encode('ascii'))
+    buf = ctypes.create_string_buffer(cipher, len(cipher))
+    blob_in = _DATA_BLOB(len(cipher), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+    blob_out = _DATA_BLOB()
+    ok = ctypes.windll.crypt32.CryptUnprotectData(
+        ctypes.byref(blob_in), None, None, None, None, 0x1, ctypes.byref(blob_out)
+    )
+    if not ok:
+        raise RuntimeError('無法解密本機密碼（可能已更換電腦或 Windows 帳號），請在「帳號設定」重新儲存密碼')
+    try:
+        plain = ctypes.string_at(blob_out.pbData, blob_out.cbData)
+    finally:
+        ctypes.windll.kernel32.LocalFree(blob_out.pbData)
+    return plain.decode('utf-8')
+
+
+def protect_password_dict(pw_cfg):
+    """在 Windows 上平滑將 passwords.json 內既有明文密碼升級為 DPAPI 密文。"""
+    if not isinstance(pw_cfg, dict) or not dpapi_supported():
+        return dict(pw_cfg) if isinstance(pw_cfg, dict) else {}
+    out = {}
+    for k, v in pw_cfg.items():
+        if k == '_說明' or not isinstance(v, str) or not v:
+            out[k] = v
+        else:
+            out[k] = protect_password(v)
+    return out
+
+
 def _get_password(acc):
     if not os.path.isfile(PASS_FILE):
         raise FileNotFoundError(
@@ -55,7 +138,7 @@ def _get_password(acc):
     pw = data.get(acc) or data.get('_default')
     if not pw:
         raise KeyError(f'passwords.json 中找不到帳號 {acc} 的密碼，且未設定 _default')
-    return pw
+    return unprotect_password(pw)
 
 
 def _cookie_path(acc, create_dir=True):

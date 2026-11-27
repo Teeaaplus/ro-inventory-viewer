@@ -32,13 +32,14 @@ if SRC_DIR not in sys.path:
 
 import login as auth
 
-APP_VERSION = '1.1.1'
+APP_VERSION = '1.2.0'
 ACCOUNTS_FILE = os.environ.get('RO_ACCOUNTS_FILE', os.path.join(ROOT, 'accounts.json'))
 ITEM_NAMES_FILE = os.environ.get('RO_ITEM_NAMES_FILE', os.path.join(DATA_DIR, 'item_names.json'))
 ITEM_CACHE_FILE = os.environ.get('RO_ITEM_CACHE_FILE', os.path.join(ROOT, 'item_names_cache.json'))
 ITEM_CACHE_TTL_SEC = 12 * 3600
 MAX_PUBLIC_BYTES = 10 * 1024 * 1024
 OUT_FILE = os.environ.get('RO_INV_OUT', os.path.join(ROOT, 'inventory.json'))
+PREV_FILE = os.environ.get('RO_INV_PREV', os.path.join(ROOT, 'inventory_prev.json'))
 
 # 慢速節流參數（可用環境變數微調，預設比一般腳本更保守以降低風控風險）
 REQ_GAP_MIN = float(os.environ.get('RO_REQ_GAP_MIN', '2.0'))
@@ -351,9 +352,12 @@ def _normalize_items(raw_items, names_map, equipped_uids=None):
         iid = _safe_int(it.get('itemId') if it.get('itemId') is not None else it.get('id'), None)
         if iid is None:
             continue
-        qty = _safe_int(it.get('qty') or it.get('count') or it.get('amount'), 1)
+        raw_qty = it.get('qty') if it.get('qty') is not None else (
+            it.get('count') if it.get('count') is not None else it.get('amount')
+        )
+        qty = _safe_int(raw_qty, 1)
         if qty <= 0:
-            qty = 1
+            continue
         name = str(it.get('name')) if it.get('name') else (names_map.get(iid) or str(iid))
         refine = max(0, _safe_int(it.get('refine'), 0))
         raw_cards = it.get('cards') if isinstance(it.get('cards'), list) else []
@@ -577,14 +581,120 @@ def sync_accounts(targets, accounts, labels, names_map, on_status=None, on_done=
             pass
 
     out_accounts = []
+    carried_ids = []
     for acc in targets:
         if acc in results_by_id:
             out_accounts.append(results_by_id[acc])
         elif acc in prev_by_id:
             out_accounts.append(prev_by_id[acc])
+            carried_ids.append(acc)
 
     maybe_refresh_item_names(out_accounts, on_status=on_status, stop_event=stop_event)
-    return out_accounts, errors
+    return out_accounts, errors, carried_ids
+
+
+def save_prev_snapshot(out_file=None, prev_file=None):
+    """同步成功覆寫前，將前一份有效庫存快照備份至 inventory_prev.json 供差異比對。"""
+    src = OUT_FILE if out_file is None else out_file
+    dst = PREV_FILE if prev_file is None else prev_file
+    if not src or not dst or not os.path.isfile(src):
+        return False
+    try:
+        with open(src, encoding='utf-8') as f:
+            prev_data = json.load(f)
+        if not isinstance(prev_data, dict) or prev_data.get('isDemo') or not isinstance(prev_data.get('accounts'), list):
+            return False
+        write_atomic(dst, prev_data)
+        return True
+    except Exception:
+        return False
+
+
+def _aggregate_snapshot(data, names_map=None):
+    """彙總整份快照的 Zeny 與各物品總數（倉庫＋全部角色背包，區分精煉與插卡）。"""
+    nmap = names_map or {}
+    total_zeny = 0
+    items = {}
+    for acct in (data or {}).get('accounts') or []:
+        if not isinstance(acct, dict):
+            continue
+        lists = [acct.get('storage') or []]
+        for ch in acct.get('characters') or []:
+            if not isinstance(ch, dict):
+                continue
+            total_zeny += _safe_int(ch.get('zeny'), 0)
+            lists.append(ch.get('inventory') or [])
+        for lst in lists:
+            for it in lst or []:
+                if not isinstance(it, dict):
+                    continue
+                iid = _safe_int(it.get('itemId'), None)
+                if iid is None:
+                    continue
+                cnt = _safe_int(it.get('count'), 0)
+                if cnt <= 0:
+                    continue
+                ref = max(0, _safe_int(it.get('refine'), 0))
+                cards = tuple(sorted(_safe_int(c, -1) for c in (it.get('cards') or []) if _safe_int(c, None) is not None))
+                key = (iid, ref, cards)
+                nm = str(it.get('name') or '')
+                if not nm or nm == str(iid):
+                    nm = nmap.get(iid) or str(iid)
+                if key not in items:
+                    rec = {'itemId': iid, 'name': nm, 'count': 0}
+                    if ref > 0:
+                        rec['refine'] = ref
+                    if cards:
+                        rec['cards'] = list(cards)
+                    items[key] = rec
+                items[key]['count'] += cnt
+    return total_zeny, items
+
+
+def compute_inventory_diff(prev_data, curr_data, names_map=None):
+    """比對兩份庫存快照，回傳 Zeny 與物品增減明細。"""
+    if not isinstance(prev_data, dict) or not isinstance(curr_data, dict):
+        return {'available': False}
+    prev_zeny, prev_items = _aggregate_snapshot(prev_data, names_map)
+    curr_zeny, curr_items = _aggregate_snapshot(curr_data, names_map)
+    gained = []
+    lost = []
+    for key in set(prev_items.keys()) | set(curr_items.keys()):
+        p = prev_items.get(key)
+        c = curr_items.get(key)
+        p_cnt = p['count'] if p else 0
+        c_cnt = c['count'] if c else 0
+        delta = c_cnt - p_cnt
+        if delta == 0:
+            continue
+        ref_obj = c or p
+        entry = {
+            'itemId': ref_obj['itemId'],
+            'name': ref_obj['name'],
+            'prev': p_cnt,
+            'curr': c_cnt,
+            'delta': delta,
+        }
+        if ref_obj.get('refine'):
+            entry['refine'] = ref_obj['refine']
+        if ref_obj.get('cards'):
+            entry['cards'] = ref_obj['cards']
+        if delta > 0:
+            gained.append(entry)
+        else:
+            lost.append(entry)
+    gained.sort(key=lambda x: (-x['delta'], x['itemId']))
+    lost.sort(key=lambda x: (x['delta'], x['itemId']))
+    return {
+        'available': True,
+        'prevUpdatedAt': str(prev_data.get('updatedAt') or ''),
+        'currUpdatedAt': str(curr_data.get('updatedAt') or ''),
+        'prevZeny': prev_zeny,
+        'currZeny': curr_zeny,
+        'zenyDelta': curr_zeny - prev_zeny,
+        'gained': gained,
+        'lost': lost,
+    }
 
 
 def build_demo_data():
@@ -813,7 +923,7 @@ def main():
 
     dest = args.output or OUT_FILE
     try:
-        out_accounts, errors = sync_accounts(
+        out_accounts, errors, carried_ids = sync_accounts(
             targets, accounts, labels, names_map,
             on_status=lambda m: print(f'[sync] {m}', flush=True),
             prev_file=dest,
@@ -827,8 +937,15 @@ def main():
 
     payload = {
         'updatedAt': datetime.datetime.now().strftime('%Y-%m-%d %H:%M'),
+        'source': 'sync',
         'accounts': out_accounts,
     }
+    if errors:
+        payload['partialErrors'] = errors
+    if carried_ids:
+        payload['carriedAccounts'] = carried_ids
+    if dest == OUT_FILE:
+        save_prev_snapshot(dest, PREV_FILE)
     write_atomic(dest, payload)
     if errors:
         print(f'部分帳號失敗（已略過）：{"；".join(errors)}', flush=True)

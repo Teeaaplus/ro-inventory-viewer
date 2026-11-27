@@ -5,6 +5,7 @@ passwords.json
 cookies/
 ck_*
 inventory.json
+inventory_prev.json
 way.json
 item_names_cache.json
 *.log
