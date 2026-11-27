@@ -235,6 +235,44 @@ class TestViewerCore(unittest.TestCase):
             self.assertEqual(merged[900001], '全服廣播')
             self.assertIn(501, merged)
 
+    def test_auto_refresh_items_when_unknown_and_stale(self):
+        with tempfile.TemporaryDirectory() as td:
+            cache_p = os.path.join(td, 'item_names_cache.json')
+            orig_upd = sync_inventory.update_item_names_cache
+            calls = []
+
+            def fake_update(base_url=None, cache_path=None, timeout=20):
+                calls.append(cache_path)
+                with open(cache_path, 'w', encoding='utf-8') as f:
+                    json.dump({'items': {'999999': [1, '測試新道具']}}, f, ensure_ascii=False)
+                return {999999: '測試新道具'}
+
+            sync_inventory.update_item_names_cache = fake_update
+            try:
+                # 1. All names known + missing cache -> should NOT refresh
+                known_accts = [{'id': 'a1', 'storage': [{'itemId': 501, 'name': '紅色藥水', 'count': 1}], 'characters': []}]
+                self.assertFalse(sync_inventory.maybe_refresh_item_names(known_accts, cache_path=cache_p))
+                self.assertEqual(len(calls), 0)
+
+                # 2. Unknown numeric ID + missing cache -> SHOULD refresh and fill name
+                unk_accts = [{'id': 'a1', 'storage': [{'itemId': 999999, 'name': '999999', 'count': 2}], 'characters': []}]
+                self.assertTrue(sync_inventory.maybe_refresh_item_names(unk_accts, cache_path=cache_p))
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(unk_accts[0]['storage'][0]['name'], '測試新道具')
+
+                # 3. Unknown numeric ID + fresh cache (<12h) -> should NOT refresh again
+                unk2 = [{'id': 'a1', 'storage': [{'itemId': 888888, 'name': '888888', 'count': 1}], 'characters': []}]
+                self.assertFalse(sync_inventory.maybe_refresh_item_names(unk2, cache_path=cache_p))
+                self.assertEqual(len(calls), 1)
+
+                # 4. Unknown numeric ID + stale cache (>12h) -> SHOULD refresh again
+                old_ts = time.time() - (13 * 3600)
+                os.utime(cache_p, (old_ts, old_ts))
+                self.assertTrue(sync_inventory.maybe_refresh_item_names(unk2, cache_path=cache_p))
+                self.assertEqual(len(calls), 2)
+            finally:
+                sync_inventory.update_item_names_cache = orig_upd
+
     def test_repo_hygiene_and_line_endings(self):
         self.assertTrue(os.path.isfile(os.path.join(ROOT, 'LICENSE')))
         self.assertTrue(os.path.isfile(os.path.join(ROOT, 'data', 'item_names.json')))

@@ -34,6 +34,7 @@ import login as auth
 ACCOUNTS_FILE = os.environ.get('RO_ACCOUNTS_FILE', os.path.join(ROOT, 'accounts.json'))
 ITEM_NAMES_FILE = os.environ.get('RO_ITEM_NAMES_FILE', os.path.join(DATA_DIR, 'item_names.json'))
 ITEM_CACHE_FILE = os.environ.get('RO_ITEM_CACHE_FILE', os.path.join(ROOT, 'item_names_cache.json'))
+ITEM_CACHE_TTL_SEC = 12 * 3600
 OUT_FILE = os.environ.get('RO_INV_OUT', os.path.join(ROOT, 'inventory.json'))
 
 # 慢速節流參數（可用環境變數微調，預設比一般腳本更保守以降低風控風險）
@@ -234,6 +235,53 @@ def load_item_names(path=None, cache_path=None):
     cache_map = _read_names_file(ITEM_CACHE_FILE if cache_path is None else cache_path)
     base_map.update(cache_map)
     return base_map
+
+
+def _cache_is_stale(cache_path, ttl_sec=ITEM_CACHE_TTL_SEC):
+    if not cache_path or not os.path.isfile(cache_path):
+        return True
+    try:
+        return (time.time() - os.path.getmtime(cache_path)) >= ttl_sec
+    except OSError:
+        return True
+
+
+def _has_unknown_item_names(accounts_list):
+    for acct in accounts_list or []:
+        lists = [acct.get('storage') or []] + [ch.get('inventory') or [] for ch in (acct.get('characters') or [])]
+        for items in lists:
+            for it in items:
+                iid = it.get('itemId')
+                if iid is not None and str(it.get('name') or '') == str(iid):
+                    return True
+    return False
+
+
+def _rehydrate_item_names(accounts_list, names_map):
+    for acct in accounts_list or []:
+        lists = [acct.get('storage') or []] + [ch.get('inventory') or [] for ch in (acct.get('characters') or [])]
+        for items in lists:
+            for it in items:
+                iid = _safe_int(it.get('itemId'), None)
+                if iid is not None and str(it.get('name') or '') == str(iid) and iid in names_map:
+                    it['name'] = names_map[iid]
+
+
+def maybe_refresh_item_names(accounts_list, cache_path=None, on_status=None, ttl_sec=ITEM_CACHE_TTL_SEC):
+    """若同步結果含未知數字編號且快取不存在或超過 12 小時，自動從公開資料庫更新一次並補齊名稱。"""
+    dest = ITEM_CACHE_FILE if cache_path is None else cache_path
+    if not _has_unknown_item_names(accounts_list) or not _cache_is_stale(dest, ttl_sec=ttl_sec):
+        return False
+    if on_status:
+        on_status('偵測到未知道具編號，正在從公開資料庫更新物品名稱表…')
+    try:
+        update_item_names_cache(cache_path=dest)
+        merged = load_item_names(cache_path=dest)
+        _rehydrate_item_names(accounts_list, merged)
+        return True
+    except Exception as e:
+        print(f'[sync] 自動更新公開物品資料庫略過：{e}', flush=True)
+        return False
 
 
 def load_accounts_config(path=ACCOUNTS_FILE):
@@ -501,6 +549,7 @@ def sync_accounts(targets, accounts, labels, names_map, on_status=None, on_done=
         elif acc in prev_by_id:
             out_accounts.append(prev_by_id[acc])
 
+    maybe_refresh_item_names(out_accounts, on_status=on_status)
     return out_accounts, errors
 
 
