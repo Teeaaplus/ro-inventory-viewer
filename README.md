@@ -18,7 +18,7 @@
 ro-inventory-viewer/
 ├── start.bat                    # Windows 雙擊啟動
 ├── start.command                # macOS 雙擊啟動
-├── dashboard.html               # 庫存儀表板（免裝 Python 亦可直接雙擊開啟）
+├── dashboard.html               # 庫存儀表板（8 套深／淺主題配色、免裝 Python 亦可雙擊開啟）
 ├── README.md
 ├── LICENSE                      # MIT 授權條款
 ├── src/                         # 核心程式

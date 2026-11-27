@@ -10,33 +10,34 @@
       button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) { min-height: 2.25rem; }
 
       :root {
-        color-scheme: light dark;
-        --bg: #f6f1ea;
-        --surface: #fffdf9;
-        --surface-2: #efe7db;
-        --ink: #2e2620;
-        --ink-soft: #6f6154;
-        --line: #ddd0bf;
-        --accent: #c05f2e;
+        color-scheme: light;
+        --bg: #f4f6f9;
+        --surface: #ffffff;
+        --surface-2: #eef2f7;
+        --ink: #1e293b;
+        --ink-soft: #64748b;
+        --line: #dce3ec;
+        --accent: #2563eb;
         --accent-ink: #ffffff;
-        --accent-soft: #f3ddcd;
-        --good: #4d7c4f;
-        --shadow: 0 1px 3px rgba(62, 42, 24, .10);
+        --accent-soft: #dbeafe;
+        --good: #16a34a;
+        --shadow: 0 1px 4px rgba(15, 23, 42, .07);
         --radius: 10px;
       }
       @media (prefers-color-scheme: dark) {
         :root {
-          --bg: #211b16;
-          --surface: #2c251e;
-          --surface-2: #372d23;
-          --ink: #f0e7da;
-          --ink-soft: #b8a893;
-          --line: #4a3d2f;
-          --accent: #d97e4a;
-          --accent-ink: #1d1409;
-          --accent-soft: #4a3421;
-          --good: #8fbc8f;
-          --shadow: 0 1px 3px rgba(0, 0, 0, .4);
+          color-scheme: dark;
+          --bg: #0f172a;
+          --surface: #1e293b;
+          --surface-2: #283548;
+          --ink: #f1f5f9;
+          --ink-soft: #94a3b8;
+          --line: #334155;
+          --accent: #38bdf8;
+          --accent-ink: #082f49;
+          --accent-soft: #172c44;
+          --good: #4ade80;
+          --shadow: 0 2px 8px rgba(0, 0, 0, .38);
         }
       }
 
@@ -138,10 +139,34 @@
       }
       .bm-drag:hover { filter: brightness(1.08); }
       .bm-steps { margin: 6px 0 0; padding-left: 20px; color: var(--ink-soft); font-size: 13.5px; }
-      .color-panel { margin-top: 10px; border-top: 1px dashed var(--line); padding-top: 12px; }
-      .color-grid { display: flex; flex-wrap: wrap; gap: 14px 22px; }
-      .color-item { display: flex; align-items: center; gap: 8px; font-size: 14px; }
-      .color-note { color: var(--ink-soft); font-size: 13px; margin: 8px 0 0; }
+      .color-panel { margin-top: 10px; border-top: 1px dashed var(--line); padding-top: 12px; display: flex; flex-direction: column; gap: 12px; }
+      .theme-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+      .theme-group-label { font-size: 13px; color: var(--ink-soft); font-weight: 600; min-width: 68px; }
+      .theme-presets { display: flex; flex-wrap: wrap; gap: 8px; }
+      .theme-chip {
+        display: inline-flex; align-items: center; gap: 7px;
+        padding: 5px 11px; min-height: 2.1rem; font-size: 13.5px;
+        border: 1px solid var(--line); border-radius: 999px;
+        background: var(--surface-2); color: var(--ink);
+        transition: border-color .15s, box-shadow .15s, transform .1s;
+      }
+      .theme-chip:hover { border-color: var(--accent); }
+      .theme-chip.active {
+        border-color: var(--accent);
+        background: var(--accent-soft);
+        font-weight: 600;
+        box-shadow: 0 0 0 1px var(--accent);
+      }
+      .theme-swatches { display: inline-flex; align-items: center; }
+      .theme-dot {
+        width: 12px; height: 12px; border-radius: 50%;
+        border: 1px solid rgba(128, 128, 128, .45);
+        display: inline-block;
+      }
+      .theme-dot + .theme-dot { margin-left: -3px; }
+      .color-custom-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; padding-top: 8px; border-top: 1px dashed var(--line); }
+      .color-item { display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--ink-soft); }
+      .color-note { color: var(--ink-soft); font-size: 13px; margin: 0; }
 
       .layout { display: grid; grid-template-columns: 350px 1fr; gap: 14px; align-items: start; }
       .col-main { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
@@ -243,7 +268,7 @@
             <button id="syncStopBtn" hidden>⏹ 停止同步</button>
             <button id="bmBtn" aria-expanded="false" aria-controls="bmPanel">📌 安裝匯出書籤</button>
             <button id="demoBtn">載入範例</button>
-            <button id="colorBtn" aria-expanded="false" aria-controls="colorPanel">自訂顏色</button>
+            <button id="colorBtn" aria-expanded="false" aria-controls="colorPanel">🎨 主題配色</button>
             <button class="btn-accent" id="loadBtn">載入庫存檔（可多選）</button>
           </div>
         </div>
@@ -276,14 +301,23 @@
         </div>
 
         <div class="color-panel" id="colorPanel" hidden>
-          <div class="color-grid">
-            <label class="color-item">主色 <input type="color" id="colorAccent" value="#c05f2e" /></label>
-            <label class="color-item">頁面底色 <input type="color" id="colorBg" value="#f6f1ea" /></label>
-            <label class="color-item">面板底色 <input type="color" id="colorSurface" value="#fffdf9" /></label>
-            <label class="color-item">文字色 <input type="color" id="colorInk" value="#2e2620" /></label>
-            <button id="colorReset">還原預設</button>
+          <div class="theme-group">
+            <span class="theme-group-label">🌙 深色預設</span>
+            <div class="theme-presets" id="darkPresets"></div>
           </div>
-          <p class="color-note">顏色只套用在目前這個畫面，重新整理或換裝置就會回到預設值。</p>
+          <div class="theme-group">
+            <span class="theme-group-label">☀️ 淺色預設</span>
+            <div class="theme-presets" id="lightPresets"></div>
+          </div>
+          <div class="color-custom-row">
+            <span class="theme-group-label">🎚️ 進階微調</span>
+            <label class="color-item">主色 <input type="color" id="colorAccent" value="#2563eb" /></label>
+            <label class="color-item">頁面底色 <input type="color" id="colorBg" value="#f4f6f9" /></label>
+            <label class="color-item">面板底色 <input type="color" id="colorSurface" value="#ffffff" /></label>
+            <label class="color-item">文字色 <input type="color" id="colorInk" value="#1e293b" /></label>
+            <button id="colorReset">跟隨系統預設</button>
+          </div>
+          <p class="color-note">主題配色會自動儲存在目前瀏覽器，重新整理也會保留。</p>
         </div>
 
         <p class="sync-msg" id="syncMsg" role="status" hidden></p>
@@ -853,19 +887,224 @@
         colorPanel.hidden = !open;
         colorBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
       });
+
+      var THEME_STORAGE_KEY = 'ro_inv_theme_v1';
+      var THEME_PRESETS = [
+        {
+          id: 'dark-slate', mode: 'dark', name: '午夜石板',
+          bg: '#0f172a', surface: '#1e293b', surface2: '#283548',
+          ink: '#f1f5f9', inkSoft: '#94a3b8', line: '#334155',
+          accent: '#38bdf8', accentInk: '#082f49', accentSoft: '#172c44',
+          shadow: '0 2px 8px rgba(0, 0, 0, .38)'
+        },
+        {
+          id: 'dark-graphite', mode: 'dark', name: '極夜石墨',
+          bg: '#121316', surface: '#1b1d22', surface2: '#24272e',
+          ink: '#eef0f4', inkSoft: '#9aa1ae', line: '#2e323c',
+          accent: '#34d399', accentInk: '#052e1c', accentSoft: '#16332a',
+          shadow: '0 2px 8px rgba(0, 0, 0, .45)'
+        },
+        {
+          id: 'dark-amethyst', mode: 'dark', name: '星夜紫晶',
+          bg: '#161622', surface: '#1f2030', surface2: '#2a2c40',
+          ink: '#ebeaf8', inkSoft: '#a2a3c2', line: '#363852',
+          accent: '#a78bfa', accentInk: '#1b1038', accentSoft: '#2d2549',
+          shadow: '0 2px 8px rgba(0, 0, 0, .42)'
+        },
+        {
+          id: 'dark-mocha', mode: 'dark', name: '暖木咖啡',
+          bg: '#1c1917', surface: '#262220', surface2: '#312c29',
+          ink: '#f5efe8', inkSoft: '#b5a89c', line: '#3f3833',
+          accent: '#f59e0b', accentInk: '#261504', accentSoft: '#3c2d1b',
+          shadow: '0 2px 8px rgba(0, 0, 0, .42)'
+        },
+        {
+          id: 'light-sky', mode: 'light', name: '晴空雪白',
+          bg: '#f4f6f9', surface: '#ffffff', surface2: '#eef2f7',
+          ink: '#1e293b', inkSoft: '#64748b', line: '#dce3ec',
+          accent: '#2563eb', accentInk: '#ffffff', accentSoft: '#dbeafe',
+          shadow: '0 1px 4px rgba(15, 23, 42, .07)'
+        },
+        {
+          id: 'light-paper', mode: 'light', name: '燕麥暖紙',
+          bg: '#f7f4ee', surface: '#fffdf9', surface2: '#efeae0',
+          ink: '#2d261f', inkSoft: '#6f6457', line: '#dfd6c7',
+          accent: '#c05f2e', accentInk: '#ffffff', accentSoft: '#f6e2d5',
+          shadow: '0 1px 4px rgba(62, 42, 24, .08)'
+        },
+        {
+          id: 'light-sage', mode: 'light', name: '森系鼠尾草',
+          bg: '#f2f6f3', surface: '#fbfdfb', surface2: '#e6efe8',
+          ink: '#1d2d24', inkSoft: '#556b5e', line: '#d1dfd5',
+          accent: '#2f855a', accentInk: '#ffffff', accentSoft: '#d8f0e2',
+          shadow: '0 1px 4px rgba(24, 54, 38, .07)'
+        },
+        {
+          id: 'light-sakura', mode: 'light', name: '櫻花粉霧',
+          bg: '#faf5f7', surface: '#ffffff', surface2: '#f4e8ee',
+          ink: '#2d1f28', inkSoft: '#745c6b', line: '#e8d5df',
+          accent: '#db2777', accentInk: '#ffffff', accentSoft: '#fce7f3',
+          shadow: '0 1px 4px rgba(84, 30, 58, .07)'
+        }
+      ];
+
       var rootStyle = document.documentElement.style;
-      function bindColor(id, varName) {
-        document.getElementById(id).addEventListener('input', function () {
-          rootStyle.setProperty(varName, this.value);
-        });
+      var ALL_THEME_VARS = ['color-scheme', '--bg', '--surface', '--surface-2', '--ink', '--ink-soft', '--line', '--accent', '--accent-ink', '--accent-soft', '--shadow'];
+      var inAccent = document.getElementById('colorAccent');
+      var inBg = document.getElementById('colorBg');
+      var inSurface = document.getElementById('colorSurface');
+      var inInk = document.getElementById('colorInk');
+      var activeThemeId = null;
+
+      function hexToRgb(hex) {
+        var h = String(hex || '').replace('#', '');
+        if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+        var n = parseInt(h, 16);
+        if (isNaN(n)) return [128, 128, 128];
+        return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
       }
-      bindColor('colorAccent', '--accent');
-      bindColor('colorBg', '--bg');
-      bindColor('colorSurface', '--surface');
-      bindColor('colorInk', '--ink');
-      document.getElementById('colorReset').addEventListener('click', function () {
-        ['--accent', '--bg', '--surface', '--ink'].forEach(function (v) { rootStyle.removeProperty(v); });
+      function rgbToHex(r, g, b) {
+        return '#' + [r, g, b].map(function (v) {
+          var s = Math.max(0, Math.min(255, Math.round(v))).toString(16);
+          return s.length < 2 ? ('0' + s) : s;
+        }).join('');
+      }
+      function mixHex(a, b, ratio) {
+        var ra = hexToRgb(a), rb = hexToRgb(b);
+        return rgbToHex(
+          ra[0] + (rb[0] - ra[0]) * ratio,
+          ra[1] + (rb[1] - ra[1]) * ratio,
+          ra[2] + (rb[2] - ra[2]) * ratio
+        );
+      }
+      function luminance(hex) {
+        var c = hexToRgb(hex).map(function (v) {
+          v /= 255;
+          return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+        });
+        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+      }
+      function derivePalette(c) {
+        var isDark = luminance(c.surface) < 0.35;
+        return {
+          mode: isDark ? 'dark' : 'light',
+          bg: c.bg,
+          surface: c.surface,
+          surface2: mixHex(c.surface, c.ink, isDark ? 0.08 : 0.055),
+          ink: c.ink,
+          inkSoft: mixHex(c.ink, c.surface, 0.38),
+          line: mixHex(c.surface, c.ink, isDark ? 0.17 : 0.14),
+          accent: c.accent,
+          accentInk: luminance(c.accent) > 0.42 ? '#0f172a' : '#ffffff',
+          accentSoft: mixHex(c.surface, c.accent, isDark ? 0.22 : 0.16),
+          shadow: isDark ? '0 2px 8px rgba(0, 0, 0, .4)' : '0 1px 4px rgba(15, 23, 42, .08)'
+        };
+      }
+      function syncColorInputs(t) {
+        inAccent.value = t.accent;
+        inBg.value = t.bg;
+        inSurface.value = t.surface;
+        inInk.value = t.ink;
+      }
+      function updateActiveChip() {
+        var chips = colorPanel.querySelectorAll('.theme-chip');
+        for (var i = 0; i < chips.length; i++) {
+          var isAct = chips[i].getAttribute('data-theme-id') === activeThemeId;
+          chips[i].classList.toggle('active', isAct);
+          chips[i].setAttribute('aria-pressed', isAct ? 'true' : 'false');
+        }
+      }
+      function applyThemeObj(t, presetId, save) {
+        rootStyle.setProperty('color-scheme', t.mode || 'light');
+        rootStyle.setProperty('--bg', t.bg);
+        rootStyle.setProperty('--surface', t.surface);
+        rootStyle.setProperty('--surface-2', t.surface2);
+        rootStyle.setProperty('--ink', t.ink);
+        rootStyle.setProperty('--ink-soft', t.inkSoft);
+        rootStyle.setProperty('--line', t.line);
+        rootStyle.setProperty('--accent', t.accent);
+        rootStyle.setProperty('--accent-ink', t.accentInk);
+        rootStyle.setProperty('--accent-soft', t.accentSoft);
+        rootStyle.setProperty('--shadow', t.shadow);
+        activeThemeId = presetId || null;
+        syncColorInputs(t);
+        updateActiveChip();
+        if (save) {
+          try {
+            localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify(
+              presetId ? { preset: presetId } : { custom: { accent: t.accent, bg: t.bg, surface: t.surface, ink: t.ink } }
+            ));
+          } catch (e) {}
+        }
+      }
+      function findPreset(id) {
+        for (var i = 0; i < THEME_PRESETS.length; i++) {
+          if (THEME_PRESETS[i].id === id) return THEME_PRESETS[i];
+        }
+        return null;
+      }
+      function applySystemDefault(save) {
+        ALL_THEME_VARS.forEach(function (v) { rootStyle.removeProperty(v); });
+        var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+        var defPreset = findPreset(prefersDark ? 'dark-slate' : 'light-sky');
+        activeThemeId = defPreset ? defPreset.id : null;
+        if (defPreset) syncColorInputs(defPreset);
+        updateActiveChip();
+        if (save) {
+          try { localStorage.removeItem(THEME_STORAGE_KEY); } catch (e) {}
+        }
+      }
+
+      var darkBox = document.getElementById('darkPresets');
+      var lightBox = document.getElementById('lightPresets');
+      THEME_PRESETS.forEach(function (p) {
+        var btn = el('button', 'theme-chip');
+        btn.type = 'button';
+        btn.setAttribute('data-theme-id', p.id);
+        var sw = el('span', 'theme-swatches');
+        [p.bg, p.surface, p.accent].forEach(function (hex) {
+          var dot = el('span', 'theme-dot');
+          dot.style.background = hex;
+          sw.appendChild(dot);
+        });
+        btn.appendChild(sw);
+        btn.appendChild(el('span', null, p.name));
+        btn.addEventListener('click', function () { applyThemeObj(p, p.id, true); });
+        (p.mode === 'dark' ? darkBox : lightBox).appendChild(btn);
       });
+
+      function onCustomColorInput() {
+        var pal = derivePalette({
+          accent: inAccent.value,
+          bg: inBg.value,
+          surface: inSurface.value,
+          ink: inInk.value
+        });
+        applyThemeObj(pal, null, true);
+      }
+      [inAccent, inBg, inSurface, inInk].forEach(function (inp) {
+        inp.addEventListener('input', onCustomColorInput);
+      });
+      document.getElementById('colorReset').addEventListener('click', function () {
+        applySystemDefault(true);
+      });
+
+      (function restoreSavedTheme() {
+        try {
+          var raw = localStorage.getItem(THEME_STORAGE_KEY);
+          if (raw) {
+            var saved = JSON.parse(raw);
+            if (saved && saved.preset) {
+              var found = findPreset(saved.preset);
+              if (found) { applyThemeObj(found, found.id, false); return; }
+            } else if (saved && saved.custom) {
+              applyThemeObj(derivePalette(saved.custom), null, false);
+              return;
+            }
+          }
+        } catch (e) {}
+        applySystemDefault(false);
+      })();
 
       /* ---------- 本機伺服器模式（start.bat / server.py） ---------- */
       if (window.__RO_LOCAL_SERVER__) {
