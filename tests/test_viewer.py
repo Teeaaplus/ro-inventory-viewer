@@ -2,8 +2,9 @@
 """驗證 ro-inventory-viewer 獨立運作、慢速唯讀節流、風控急停、login guard、範例資料結構與零個人資訊外洩。"""
 import json, os, subprocess, sys, tempfile, time
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, ROOT)
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SRC_DIR = os.path.join(ROOT, 'src')
+sys.path.insert(0, SRC_DIR)
 import login
 import sync_inventory
 
@@ -157,8 +158,11 @@ with tempfile.TemporaryDirectory() as td:
         subprocess.run = orig_run
         time.sleep = orig_sleep
 
-# 3. Verify .gitignore protects sensitive files, LICENSE exists, script line endings, & optional env-based leak scan
+# 3. Verify .gitignore protects sensitive files, project layout, script line endings, & optional env-based leak scan
 assert os.path.isfile(os.path.join(ROOT, 'LICENSE')), 'Missing LICENSE file'
+assert os.path.isfile(os.path.join(ROOT, 'data', 'item_names.json')), 'Missing data/item_names.json'
+assert os.path.isfile(os.path.join(ROOT, 'extras', 'ro-idle-exporter.user.js')), 'Missing extras/ro-idle-exporter.user.js'
+assert len(sync_inventory.load_item_names()) > 1000, 'Expected >1000 item names from data/item_names.json'
 gitignore = open(os.path.join(ROOT, '.gitignore'), encoding='utf-8').read()
 for must_ignore in ('accounts.json', 'passwords.json', 'cookies/', 'inventory.json'):
     assert must_ignore in gitignore, f'Missing {must_ignore} in .gitignore'
@@ -168,13 +172,16 @@ cmd_bytes = open(os.path.join(ROOT, 'start.command'), 'rb').read()
 assert b'\r\n' not in cmd_bytes, 'start.command must use LF'
 forbidden = [s.strip() for s in os.environ.get('RO_FORBIDDEN_STRINGS', '').split(',') if s.strip()]
 if forbidden:
-    for fn in os.listdir(ROOT):
-        p = os.path.join(ROOT, fn)
-        if not os.path.isfile(p) or fn == 'test_viewer.py':
-            continue
-        txt = open(p, encoding='utf-8', errors='ignore').read()
-        for bad in forbidden:
-            assert bad not in txt, f'Leak {bad} in {fn}'
+    skip_dirs = {'.git', 'cookies', '__pycache__'}
+    for dirpath, dirnames, filenames in os.walk(ROOT):
+        dirnames[:] = [d for d in dirnames if d not in skip_dirs]
+        for fn in filenames:
+            if fn in ('test_viewer.py', 'accounts.json', 'passwords.json', 'inventory.json'):
+                continue
+            p = os.path.join(dirpath, fn)
+            txt = open(p, encoding='utf-8', errors='ignore').read()
+            for bad in forbidden:
+                assert bad not in txt, f'Leak {bad} in {p}'
 
 print('ALL VIEWER CHECKS PASSED (slow-read pacing, anti-ban StopRun, login guard, zero leaks)')
 

@@ -14,7 +14,7 @@ import re
 import subprocess
 
 BASE_URL = os.environ.get('RO_BASE_URL', 'https://ro-idle.app')
-ROOT = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PASS_FILE = os.environ.get('RO_PASS_FILE', os.path.join(ROOT, 'passwords.json'))
 COOKIE_DIR = os.environ.get('RO_COOKIE_DIR', os.path.join(ROOT, 'cookies'))
 
@@ -44,7 +44,7 @@ class AccountFail(Exception):
 def _get_password(acc):
     if not os.path.isfile(PASS_FILE):
         raise FileNotFoundError(
-            f'找不到密碼檔：{PASS_FILE}（請複製 passwords.example.json 為 passwords.json）'
+            f'找不到密碼檔：{PASS_FILE}（請複製 data/passwords.example.json 為 passwords.json）'
         )
     with open(PASS_FILE, encoding='utf-8') as f:
         data = json.load(f)

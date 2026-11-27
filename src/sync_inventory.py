@@ -21,11 +21,16 @@ import random
 import sys
 import time
 
+SRC_DIR = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(SRC_DIR)
+DATA_DIR = os.path.join(ROOT, 'data')
+if SRC_DIR not in sys.path:
+    sys.path.insert(0, SRC_DIR)
+
 import login as auth
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
 ACCOUNTS_FILE = os.environ.get('RO_ACCOUNTS_FILE', os.path.join(ROOT, 'accounts.json'))
-ITEM_NAMES_FILE = os.environ.get('RO_ITEM_NAMES_FILE', os.path.join(ROOT, 'item_names.json'))
+ITEM_NAMES_FILE = os.environ.get('RO_ITEM_NAMES_FILE', os.path.join(DATA_DIR, 'item_names.json'))
 OUT_FILE = os.environ.get('RO_INV_OUT', os.path.join(ROOT, 'inventory.json'))
 
 # 慢速節流參數（可用環境變數微調，預設比一般腳本更保守以降低風控風險）
@@ -110,7 +115,7 @@ def load_item_names(path=ITEM_NAMES_FILE):
 def load_accounts_config(path=ACCOUNTS_FILE):
     if not os.path.isfile(path):
         raise FileNotFoundError(
-            f'找不到帳號設定檔：{path}（請複製 accounts.example.json 為 accounts.json）'
+            f'找不到帳號設定檔：{path}（請複製 data/accounts.example.json 為 accounts.json）'
         )
     with open(path, encoding='utf-8') as f:
         d = json.load(f)
@@ -547,7 +552,7 @@ def main():
     args = ap.parse_args()
 
     if args.demo:
-        dest = args.output or os.path.join(ROOT, 'sample_inventory.json')
+        dest = args.output or os.path.join(DATA_DIR, 'sample_inventory.json')
         write_atomic(dest, build_demo_data())
         print(f'已寫入測試資料：{dest}')
         return 0

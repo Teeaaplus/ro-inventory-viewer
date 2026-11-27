@@ -16,11 +16,11 @@ pause
 goto :eof
 
 :run_py
-py -3 server.py %*
+py -3 src\server.py %*
 if errorlevel 1 pause
 goto :eof
 
 :run_python
-python server.py %*
+python src\server.py %*
 if errorlevel 1 pause
 goto :eof
