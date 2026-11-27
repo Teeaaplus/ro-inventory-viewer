@@ -137,6 +137,7 @@ def _run_sync_worker():
                 'error': '',
             })
     except Exception as e:
+        print(f'[sync] 同步失敗：{e}', flush=True)
         with _SYNC_LOCK:
             _SYNC_STATE.update({
                 'running': False,

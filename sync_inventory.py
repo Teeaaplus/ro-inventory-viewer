@@ -54,16 +54,39 @@ def load_accounts_config(path=ACCOUNTS_FILE):
     return accounts, labels
 
 
-def _fetch_with_retry(acc, path, validator):
+def _extract_error(res):
+    if not isinstance(res, dict):
+        return ''
+    err = res.get('error')
+    if isinstance(err, dict):
+        return str(err.get('message') or err.get('code') or err)
+    if err:
+        return str(err)
+    if res.get('message') and not res.get('ok'):
+        return str(res.get('message'))
+    if res.get('raw'):
+        return str(res.get('raw'))[:120]
+    return ''
+
+
+def _fetch_with_retry(acc, path, validator, raise_on_fail=True):
+    last_res = None
     for attempt in range(MAX_TRIES):
         r = auth.req(acc, 'GET', path)
+        last_res = r
         if validator(r):
             return r
         if attempt == 0:
-            auth.login(acc, force=True)
+            login_res = auth.login(acc, force=True)
+            login_err = _extract_error(login_res)
+            if login_err and login_err != 'login_guard_blocked':
+                raise RuntimeError(f'帳號 {acc} 登入失敗：{login_err}')
             time.sleep(SLEEP_SEC)
         else:
             time.sleep(SLEEP_SEC)
+    if raise_on_fail:
+        detail = _extract_error(last_res) or '伺服器未回傳有效資料'
+        raise RuntimeError(f'帳號 {acc} 讀取 {path} 失敗：{detail}')
     return None
 
 
@@ -103,7 +126,8 @@ def fetch_account(acc, char_map, label, names_map):
     for cname, cid in char_map.items():
         snap = _fetch_with_retry(
             acc, f'/api/characters/{cid}?deferCatchup=1',
-            lambda r: isinstance(r, dict) and isinstance((r.get('snapshot') or r).get('inventory'), list)
+            lambda r: isinstance(r, dict) and isinstance((r.get('snapshot') or r).get('inventory'), list),
+            raise_on_fail=False,
         )
         time.sleep(SLEEP_SEC)
         if not snap:

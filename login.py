@@ -61,11 +61,15 @@ def req(acc, method, path, body=None, timeout=90):
         pass
 
     try:
-        out = subprocess.run(
-            cmd, input=data, capture_output=True, text=True, timeout=timeout + 10
-        ).stdout
+        proc = subprocess.run(
+            cmd, input=data, capture_output=True, text=True,
+            encoding='utf-8', errors='replace', timeout=timeout + 10
+        )
+        out = proc.stdout
+        rc = getattr(proc, 'returncode', 0)
+        err = (getattr(proc, 'stderr', '') or '').strip()
     except subprocess.TimeoutExpired:
-        out = ''
+        out, rc, err = '', 0, ''
 
     try:
         os.chmod(ck, 0o600)
@@ -73,7 +77,11 @@ def req(acc, method, path, body=None, timeout=90):
         pass
 
     try:
-        return json.loads(out) if out.strip() else {}
+        if out.strip():
+            return json.loads(out)
+        if rc != 0 and err:
+            return {'error': f'curl({rc}): {err[:200]}'}
+        return {}
     except Exception:
         return {'raw': out[:300]}
 

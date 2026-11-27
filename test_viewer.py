@@ -38,6 +38,20 @@ with tempfile.TemporaryDirectory() as td:
         assert r2 == {'ok': False, 'error': 'login_guard_blocked'}, r2
         r3 = login.req('demo_acc', 'GET', '/api/storage', timeout=1)
         assert r3 == {}, r3
+        # Verify sync surfaces login error instead of silently returning 0 characters
+        login.reset_login_guard()
+        def fake_run_err(cmd, **kw):
+            class R:
+                stdout = '{"error":{"code":"INVALID_CREDENTIALS","message":"帳號或密碼錯誤"}}'
+                returncode = 0
+                stderr = ''
+            return R()
+        subprocess.run = fake_run_err
+        try:
+            sync_inventory.fetch_account('demo_acc', {}, '示範', {})
+            raise AssertionError('Expected RuntimeError on login failure')
+        except RuntimeError as e:
+            assert '帳號或密碼錯誤' in str(e), str(e)
     finally:
         subprocess.run = orig_run
 
