@@ -155,13 +155,18 @@
           const body = (snapRes && snapRes.snapshot) ? snapRes.snapshot : (snapRes || {});
           const chInfo = body.character || {};
           const eqUids = Object.values(body.equipment || {});
-          characters.push({
+          const chRec = {
             name: chInfo.name || cname,
             jobName: translateJob(chInfo.jobName || chInfo.job || c.jobName || c.job || ''),
             map: body.mapId || chInfo.mapId || '',
             zeny: Number(chInfo.zeny ?? c.zeny ?? 0) || 0,
             inventory: normalizeItems(body.inventory, eqUids),
-          });
+          };
+          const baseLv = Number(chInfo.baseLv ?? chInfo.baseLevel ?? c.baseLv ?? c.baseLevel ?? 0) || 0;
+          const jobLv = Number(chInfo.jobLv ?? chInfo.jobLevel ?? c.jobLv ?? c.jobLevel ?? 0) || 0;
+          if (baseLv > 0) chRec.baseLv = baseLv;
+          if (jobLv > 0) chRec.jobLv = jobLv;
+          characters.push(chRec);
         }
 
         const payload = {

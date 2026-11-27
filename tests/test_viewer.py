@@ -173,7 +173,7 @@ class TestViewerCore(unittest.TestCase):
                     elif url.endswith('/api/storage'):
                         out = '{"storage":{"items":[{"itemId":508,"qty":10},{"itemId":2316,"qty":1,"refine":7,"cards":[4031]},{"itemId":2316,"qty":2,"refine":0}]}}\n__HTTP__200'
                     elif url.endswith('/api/characters'):
-                        out = '{"characters":[{"id":1,"name":"小騎","job":"lord_knight"}]}\n__HTTP__200'
+                        out = '{"characters":[{"id":1,"name":"小騎","job":"lord_knight","baseLv":99,"jobLv":70}]}\n__HTTP__200'
                     else:
                         out = '{"snapshot":{"mapId":"prontera","character":{"name":"小騎","zeny":12345},"equipment":{"armor":"u1"},"inventory":[{"uid":"u1","itemId":2316,"qty":1,"refine":7,"cards":[4031]},{"uid":"u2","itemId":2316,"qty":1}]}}\n__HTTP__200'
                     class R:
@@ -193,6 +193,8 @@ class TestViewerCore(unittest.TestCase):
                 self.assertEqual(len(login_calls), 0)
                 self.assertEqual([a['id'] for a in out_accts], ['acc1', 'acc2'])
                 self.assertEqual(out_accts[0]['characters'][0]['jobName'], '騎士領主')
+                self.assertEqual(out_accts[0]['characters'][0]['baseLv'], 99)
+                self.assertEqual(out_accts[0]['characters'][0]['jobLv'], 70)
                 armors_st = [x for x in out_accts[0]['storage'] if x['itemId'] == 2316]
                 self.assertEqual(len(armors_st), 2)
                 self.assertTrue(any(x.get('refine') == 7 and x.get('cards') == [4031] for x in armors_st))

@@ -195,6 +195,18 @@
         border-radius: 999px; padding: 2px 10px; font-size: 0.8125rem;
         font-variant-numeric: tabular-nums; white-space: nowrap;
       }
+      .scope-toggle {
+        padding: 3px 10px; min-height: 1.85rem; font-size: 0.8125rem;
+        border: 1px solid var(--line); border-radius: 999px;
+        background: var(--surface-2); color: var(--ink-soft);
+        white-space: nowrap;
+      }
+      .scope-toggle[aria-pressed="true"] {
+        border-color: var(--accent);
+        background: var(--accent-soft);
+        color: var(--ink);
+        font-weight: 600;
+      }
       .col-head .head-search { flex: 1; min-width: 110px; }
       .col-head.no-search .head-search { display: none; }
 
@@ -343,6 +355,7 @@
             <div class="col-head">
               <h2>倉庫總覽</h2>
               <span class="count-chip" id="overviewCount">0 種</span>
+              <button type="button" class="scope-toggle" id="overviewScopeBtn" aria-pressed="false">含角色背包</button>
               <div class="head-search">
                 <input type="search" id="overviewSearch" placeholder="搜尋物品名稱或編號…" aria-label="搜尋倉庫物品" />
               </div>
@@ -425,6 +438,13 @@
         }
         return label;
       }
+      function formatCharSub(ch) {
+        var parts = [];
+        if (ch && ch.jobName) parts.push(ch.jobName);
+        if (ch && Number(ch.baseLv) > 0) parts.push('Lv.' + Number(ch.baseLv));
+        if (parts.length) return parts.join(' ');
+        return (ch && ch.map) || '';
+      }
       function hydrateData(data) {
         if (!data || !Array.isArray(data.accounts)) return EMPTY_DATA;
         data.accounts.forEach(function (acct) {
@@ -443,7 +463,9 @@
         data: EMPTY_DATA,
         overviewQuery: '',
         cardQuery: '',
+        includeBags: false,
         openItems: {},
+        openCards: {},
         openZeny: {},
         openAccts: {},
         openChars: {}
@@ -484,21 +506,37 @@
 
       function overviewItems() {
         var byKey = {};
+        function addEntry(it, locKey, locLabel) {
+          var key = itemGroupKey(it);
+          if (!byKey[key]) {
+            byKey[key] = {
+              key: key,
+              itemId: it.itemId,
+              name: formatItemLabel(it, false),
+              total: 0,
+              locations: {}
+            };
+          }
+          var qty = Number(it.count) || 0;
+          byKey[key].total += qty;
+          if (!byKey[key].locations[locKey]) {
+            byKey[key].locations[locKey] = { label: locLabel, n: 0 };
+          }
+          byKey[key].locations[locKey].n += qty;
+        }
         state.data.accounts.forEach(function (acct) {
+          var acctName = acct.name || acct.id;
           accountStorage(acct).forEach(function (it) {
-            var key = itemGroupKey(it);
-            if (!byKey[key]) {
-              byKey[key] = {
-                key: key,
-                itemId: it.itemId,
-                name: formatItemLabel(it, false),
-                total: 0,
-                perAccount: {}
-              };
-            }
-            byKey[key].total += Number(it.count) || 0;
-            byKey[key].perAccount[acct.id] = (byKey[key].perAccount[acct.id] || 0) + (Number(it.count) || 0);
+            addEntry(it, acct.id + '|st', state.includeBags ? (acctName + '（倉庫）') : acctName);
           });
+          if (state.includeBags) {
+            (acct.characters || []).forEach(function (ch, idx) {
+              var chLabel = acctName + ' / ' + (ch.name || ('角色' + (idx + 1))) + '（背包）';
+              (ch.inventory || []).forEach(function (it) {
+                addEntry(it, acct.id + '|ch|' + idx, chLabel);
+              });
+            });
+          }
         });
         return Object.keys(byKey).map(function (k) { return byKey[k]; })
           .sort(function (a, b) { return b.total - a.total; });
@@ -506,17 +544,26 @@
 
       function cardItems() {
         var byId = {};
-        function addList(list) {
+        function addList(list, locKey, locLabel) {
           (list || []).forEach(function (it) {
             if (!it.name || it.name.slice(-2) !== '卡片') return;
             var key = String(it.itemId);
-            if (!byId[key]) byId[key] = { itemId: it.itemId, name: it.name, total: 0 };
-            byId[key].total += Number(it.count) || 0;
+            if (!byId[key]) byId[key] = { itemId: it.itemId, name: it.name, total: 0, locations: {} };
+            var qty = Number(it.count) || 0;
+            byId[key].total += qty;
+            if (!byId[key].locations[locKey]) {
+              byId[key].locations[locKey] = { label: locLabel, n: 0 };
+            }
+            byId[key].locations[locKey].n += qty;
           });
         }
         state.data.accounts.forEach(function (acct) {
-          addList(accountStorage(acct));
-          (acct.characters || []).forEach(function (ch) { addList(ch.inventory); });
+          var acctName = acct.name || acct.id;
+          addList(accountStorage(acct), acct.id + '|st', acctName + '（倉庫）');
+          (acct.characters || []).forEach(function (ch, idx) {
+            var chLabel = acctName + ' / ' + (ch.name || ('角色' + (idx + 1))) + '（背包）';
+            addList(ch.inventory, acct.id + '|ch|' + idx, chLabel);
+          });
         });
         return Object.keys(byId).map(function (k) { return byId[k]; })
           .sort(function (a, b) { return b.total - a.total; });
@@ -574,7 +621,7 @@
             (acct.characters || []).forEach(function (ch) {
               var crow = el('div', 'char-row');
               crow.appendChild(el('span', 'char-name', ch.name || ''));
-              crow.appendChild(el('span', 'char-sub', ch.jobName ? ch.jobName : (ch.map || '')));
+              crow.appendChild(el('span', 'char-sub', formatCharSub(ch)));
               crow.appendChild(el('span', 'row-zeny', fmt.format(Number(ch.zeny) || 0) + ' z'));
               list.appendChild(crow);
             });
@@ -627,10 +674,10 @@
           if (state.openItems[rowKey]) {
             var dtr = el('tr', 'detail-row');
             var dtd = el('td'); dtd.colSpan = 3;
-            dtd.appendChild(el('p', 'detail-title', '各帳號倉庫數量（由多到少）'));
-            var rows = Object.keys(it.perAccount).map(function (acctId) {
-              var acct = state.data.accounts.filter(function (a) { return a.id === acctId; })[0];
-              return { label: acct ? (acct.name || acct.id) : acctId, n: it.perAccount[acctId] };
+            dtd.appendChild(el('p', 'detail-title',
+              state.includeBags ? '各帳號倉庫與角色背包數量（由多到少）' : '各帳號倉庫數量（由多到少）'));
+            var rows = Object.keys(it.locations).map(function (lk) {
+              return it.locations[lk];
             }).sort(function (a, b) { return b.n - a.n; });
             rows.forEach(function (r) {
               var line = el('div', 'detail-line');
@@ -677,11 +724,36 @@
         table.appendChild(thead);
         var tbody = el('tbody');
         filtered.forEach(function (it) {
-          var tr = el('tr');
+          var cardKey = String(it.itemId);
+          var tr = el('tr', 'item-row');
+          tr.setAttribute('tabindex', '0');
+          tr.setAttribute('aria-expanded', state.openCards[cardKey] ? 'true' : 'false');
           var tdName = el('td'); tdName.appendChild(el('span', 'item-name', it.name)); tr.appendChild(tdName);
-          tr.appendChild(el('td', 'item-id', String(it.itemId)));
+          tr.appendChild(el('td', 'item-id', cardKey));
           tr.appendChild(el('td', 'num', fmt.format(it.total)));
+          function toggleCard() {
+            state.openCards[cardKey] = !state.openCards[cardKey];
+            renderCards();
+          }
+          tr.addEventListener('click', toggleCard);
+          tr.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleCard(); } });
           tbody.appendChild(tr);
+          if (state.openCards[cardKey]) {
+            var dtr = el('tr', 'detail-row');
+            var dtd = el('td'); dtd.colSpan = 3;
+            dtd.appendChild(el('p', 'detail-title', '持有位置（由多到少）'));
+            var rows = Object.keys(it.locations).map(function (lk) {
+              return it.locations[lk];
+            }).sort(function (a, b) { return b.n - a.n; });
+            rows.forEach(function (r) {
+              var line = el('div', 'detail-line');
+              line.appendChild(el('span', null, r.label));
+              line.appendChild(el('span', 'n', fmt.format(r.n)));
+              dtd.appendChild(line);
+            });
+            dtr.appendChild(dtd);
+            tbody.appendChild(dtr);
+          }
         });
         table.appendChild(tbody);
         body.appendChild(table);
@@ -747,7 +819,7 @@
               var chead = el('button', 'char-head');
               chead.setAttribute('aria-expanded', state.openChars[key] ? 'true' : 'false');
               chead.appendChild(el('span', 'char-name', ch.name || ''));
-              chead.appendChild(el('span', 'char-sub', ch.jobName ? ch.jobName : (ch.map || '')));
+              chead.appendChild(el('span', 'char-sub', formatCharSub(ch)));
               chead.appendChild(el('span', 'chev', '▾'));
               chead.appendChild(el('span', 'acct-meta',
                 '背包 ' + (ch.inventory || []).length + ' 種 · ' + fmt.format(Number(ch.zeny) || 0) + ' z'));
@@ -800,6 +872,13 @@
       }
       bindSearch(document.getElementById('overviewSearch'), function (v) {
         state.overviewQuery = v.trim();
+        renderOverview();
+      });
+      var overviewScopeBtn = document.getElementById('overviewScopeBtn');
+      overviewScopeBtn.addEventListener('click', function () {
+        state.includeBags = !state.includeBags;
+        overviewScopeBtn.setAttribute('aria-pressed', state.includeBags ? 'true' : 'false');
+        document.getElementById('statKinds').textContent = fmt.format(overviewItems().length);
         renderOverview();
       });
       bindSearch(document.getElementById('cardSearch'), function (v) {

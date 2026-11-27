@@ -410,8 +410,8 @@ def fetch_account(acc, char_map, label, names_map, on_status=None, stop_event=No
         raise auth.AccountFail(f'帳號 {acc} 倉庫資料格式異常', fatal=False)
     storage_items = _normalize_items(st_raw, names_map)
 
-    # 2. 取得角色清單（同時取得職業代碼）
-    job_by_id = {}
+    # 2. 取得角色清單（同時取得職業代碼與等級）
+    meta_by_id = {}
     resolved_chars = []
     if char_map and isinstance(char_map, dict):
         for cname, cid in char_map.items():
@@ -432,8 +432,13 @@ def fetch_account(acc, char_map, label, names_map, on_status=None, stop_event=No
                     cname = str(c.get('name') or cid)
                     resolved_chars.append((cname, cid))
                     raw_job = c.get('jobName') or c.get('job') or ''
-                    if raw_job:
-                        job_by_id[cid] = _translate_job(raw_job)
+                    base_lv = _safe_int(c.get('baseLv') if c.get('baseLv') is not None else c.get('baseLevel'), 0)
+                    job_lv = _safe_int(c.get('jobLv') if c.get('jobLv') is not None else c.get('jobLevel'), 0)
+                    meta_by_id[cid] = {
+                        'jobName': _translate_job(raw_job) if raw_job else '',
+                        'baseLv': base_lv,
+                        'jobLv': job_lv,
+                    }
 
     # 3. 逐隻讀取角色背包（連續 2 隻失敗即跳過該帳其餘角色）
     characters = []
@@ -458,14 +463,22 @@ def fetch_account(acc, char_map, label, names_map, on_status=None, stop_event=No
         consec_fail = 0
         ch_info = body.get('character') if isinstance(body.get('character'), dict) else {}
         eq_uids = _extract_equipped_uids(body.get('equipment'))
-        job_name = _translate_job(ch_info.get('jobName') or ch_info.get('job')) or job_by_id.get(cid, '')
-        characters.append({
+        meta = meta_by_id.get(cid) or {}
+        job_name = _translate_job(ch_info.get('jobName') or ch_info.get('job')) or meta.get('jobName', '')
+        base_lv = _safe_int(ch_info.get('baseLv') if ch_info.get('baseLv') is not None else ch_info.get('baseLevel'), 0) or meta.get('baseLv', 0)
+        job_lv = _safe_int(ch_info.get('jobLv') if ch_info.get('jobLv') is not None else ch_info.get('jobLevel'), 0) or meta.get('jobLv', 0)
+        ch_rec = {
             'name': ch_info.get('name') or cname,
             'jobName': job_name,
             'map': body.get('mapId') or ch_info.get('mapId') or '',
             'zeny': _safe_int(ch_info.get('zeny'), 0),
             'inventory': _normalize_items(body.get('inventory'), names_map, equipped_uids=eq_uids),
-        })
+        }
+        if base_lv > 0:
+            ch_rec['baseLv'] = base_lv
+        if job_lv > 0:
+            ch_rec['jobLv'] = job_lv
+        characters.append(ch_rec)
 
     return {
         'id': acc,
