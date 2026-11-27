@@ -45,6 +45,10 @@ with tempfile.TemporaryDirectory() as td:
 gitignore = open(os.path.join(ROOT, '.gitignore'), encoding='utf-8').read()
 for must_ignore in ('accounts.json', 'passwords.json', 'cookies/', 'inventory.json'):
     assert must_ignore in gitignore, f'Missing {must_ignore} in .gitignore'
+bat_bytes = open(os.path.join(ROOT, 'start.bat'), 'rb').read()
+assert b'\r\n' in bat_bytes and bat_bytes.count(b'\n') == bat_bytes.count(b'\r\n'), 'start.bat must use CRLF'
+cmd_bytes = open(os.path.join(ROOT, 'start.command'), 'rb').read()
+assert b'\r\n' not in cmd_bytes, 'start.command must use LF'
 forbidden = [s.strip() for s in os.environ.get('RO_FORBIDDEN_STRINGS', '').split(',') if s.strip()]
 if forbidden:
     for fn in os.listdir(ROOT):
