@@ -1,0 +1,12 @@
+# 帳號密碼、Cookie 與個人庫存資料（永不進 git）
+accounts.json
+passwords.json
+.ro_pass.json
+cookies/
+ck_*
+inventory.json
+way.json
+*.log
+__pycache__/
+*.py[cod]
+.DS_Store

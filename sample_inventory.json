@@ -1,0 +1,577 @@
+{
+  "updatedAt": "2026-11-27 18:30（範例資料）",
+  "isDemo": true,
+  "accounts": [
+    {
+      "id": "demo_main",
+      "name": "示範主帳 A（4角色）",
+      "storage": [
+        {
+          "itemId": 937,
+          "name": "毒牙",
+          "count": 18520
+        },
+        {
+          "itemId": 1064,
+          "name": "鞭繩",
+          "count": 14210
+        },
+        {
+          "itemId": 926,
+          "name": "蛇鱗",
+          "count": 12840
+        },
+        {
+          "itemId": 508,
+          "name": "黃色藥草",
+          "count": 11350
+        },
+        {
+          "itemId": 757,
+          "name": "鋁原石",
+          "count": 10920
+        },
+        {
+          "itemId": 511,
+          "name": "綠色藥草",
+          "count": 9640
+        },
+        {
+          "itemId": 993,
+          "name": "地靈礦石",
+          "count": 8450
+        },
+        {
+          "itemId": 909,
+          "name": "傑勒比結晶",
+          "count": 7810
+        },
+        {
+          "itemId": 1002,
+          "name": "鐵礦石",
+          "count": 6920
+        },
+        {
+          "itemId": 733,
+          "name": "受損的鑽石",
+          "count": 5420
+        },
+        {
+          "itemId": 4114,
+          "name": "艾吉歐蜈蚣卡片",
+          "count": 96
+        },
+        {
+          "itemId": 4079,
+          "name": "螳螂卡片",
+          "count": 84
+        },
+        {
+          "itemId": 4133,
+          "name": "幽靈劍士卡片",
+          "count": 34
+        },
+        {
+          "itemId": 4115,
+          "name": "赤蒼蠅卡片",
+          "count": 19
+        },
+        {
+          "itemId": 4102,
+          "name": "白幽靈卡片",
+          "count": 11
+        }
+      ],
+      "characters": [
+        {
+          "name": "劍士小阿",
+          "jobName": "騎士",
+          "map": "gef_dun01",
+          "zeny": 148250000,
+          "inventory": [
+            {
+              "itemId": 508,
+              "name": "黃色藥草",
+              "count": 620
+            },
+            {
+              "itemId": 757,
+              "name": "鋁原石",
+              "count": 410
+            },
+            {
+              "itemId": 4133,
+              "name": "幽靈劍士卡片",
+              "count": 3
+            }
+          ]
+        },
+        {
+          "name": "法師小咪",
+          "jobName": "巫師",
+          "map": "gl_church",
+          "zeny": 92410000,
+          "inventory": [
+            {
+              "itemId": 932,
+              "name": "死人遺骨",
+              "count": 1250
+            },
+            {
+              "itemId": 4127,
+              "name": "夢魘卡片",
+              "count": 5
+            }
+          ]
+        },
+        {
+          "name": "弓手小楓",
+          "jobName": "獵人",
+          "map": "mjolnir_04",
+          "zeny": 64180000,
+          "inventory": [
+            {
+              "itemId": 937,
+              "name": "毒牙",
+              "count": 1420
+            },
+            {
+              "itemId": 4079,
+              "name": "螳螂卡片",
+              "count": 6
+            }
+          ]
+        },
+        {
+          "name": "露天小商",
+          "jobName": "鐵匠",
+          "map": "prontera",
+          "zeny": 215800000,
+          "inventory": [
+            {
+              "itemId": 1002,
+              "name": "鐵礦石",
+              "count": 880
+            },
+            {
+              "itemId": 733,
+              "name": "受損的鑽石",
+              "count": 320
+            },
+            {
+              "itemId": 4102,
+              "name": "白幽靈卡片",
+              "count": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "demo_sub",
+      "name": "示範分身 B（4角色）",
+      "storage": [
+        {
+          "itemId": 1032,
+          "name": "噬人樹花",
+          "count": 15280
+        },
+        {
+          "itemId": 952,
+          "name": "仙人掌刺",
+          "count": 12430
+        },
+        {
+          "itemId": 938,
+          "name": "粘稠液體",
+          "count": 11890
+        },
+        {
+          "itemId": 932,
+          "name": "死人遺骨",
+          "count": 10460
+        },
+        {
+          "itemId": 757,
+          "name": "鋁原石",
+          "count": 8110
+        },
+        {
+          "itemId": 962,
+          "name": "觸鬚",
+          "count": 7540
+        },
+        {
+          "itemId": 954,
+          "name": "發亮鱗片",
+          "count": 6820
+        },
+        {
+          "itemId": 7012,
+          "name": "強韌鱗梗",
+          "count": 6190
+        },
+        {
+          "itemId": 4075,
+          "name": "艾斯蜘蛛卡片",
+          "count": 42
+        },
+        {
+          "itemId": 4280,
+          "name": "邪惡向日葵卡片",
+          "count": 28
+        },
+        {
+          "itemId": 4122,
+          "name": "小惡魔卡片",
+          "count": 17
+        },
+        {
+          "itemId": 4187,
+          "name": "幽靈弓箭手卡片",
+          "count": 15
+        },
+        {
+          "itemId": 4033,
+          "name": "波波利卡片",
+          "count": 12
+        }
+      ],
+      "characters": [
+        {
+          "name": "刺客小影",
+          "jobName": "刺客",
+          "map": "in_sphinx3",
+          "zeny": 78600000,
+          "inventory": [
+            {
+              "itemId": 926,
+              "name": "蛇鱗",
+              "count": 950
+            },
+            {
+              "itemId": 4075,
+              "name": "艾斯蜘蛛卡片",
+              "count": 4
+            }
+          ]
+        },
+        {
+          "name": "牧師小光",
+          "jobName": "祭司",
+          "map": "gl_chyard",
+          "zeny": 43250000,
+          "inventory": [
+            {
+              "itemId": 511,
+              "name": "綠色藥草",
+              "count": 740
+            },
+            {
+              "itemId": 4122,
+              "name": "小惡魔卡片",
+              "count": 2
+            }
+          ]
+        },
+        {
+          "name": "騎士小鐵",
+          "jobName": "十字軍",
+          "map": "pay_dun03",
+          "zeny": 51900000,
+          "inventory": [
+            {
+              "itemId": 993,
+              "name": "地靈礦石",
+              "count": 530
+            },
+            {
+              "itemId": 4187,
+              "name": "幽靈弓箭手卡片",
+              "count": 3
+            }
+          ]
+        },
+        {
+          "name": "鍊金小糖",
+          "jobName": "鍊金術師",
+          "map": "aldebaran",
+          "zeny": 112400000,
+          "inventory": [
+            {
+              "itemId": 1032,
+              "name": "噬人樹花",
+              "count": 1100
+            },
+            {
+              "itemId": 938,
+              "name": "粘稠液體",
+              "count": 860
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "demo_farm",
+      "name": "示範農夫 C（6角色）",
+      "storage": [
+        {
+          "itemId": 937,
+          "name": "毒牙",
+          "count": 16487
+        },
+        {
+          "itemId": 1064,
+          "name": "鞭繩",
+          "count": 16636
+        },
+        {
+          "itemId": 926,
+          "name": "蛇鱗",
+          "count": 16997
+        },
+        {
+          "itemId": 508,
+          "name": "黃色藥草",
+          "count": 15773
+        },
+        {
+          "itemId": 1032,
+          "name": "噬人樹花",
+          "count": 11105
+        },
+        {
+          "itemId": 757,
+          "name": "鋁原石",
+          "count": 7299
+        },
+        {
+          "itemId": 511,
+          "name": "綠色藥草",
+          "count": 14381
+        },
+        {
+          "itemId": 993,
+          "name": "地靈礦石",
+          "count": 13017
+        },
+        {
+          "itemId": 952,
+          "name": "仙人掌刺",
+          "count": 8043
+        },
+        {
+          "itemId": 938,
+          "name": "粘稠液體",
+          "count": 8243
+        },
+        {
+          "itemId": 932,
+          "name": "死人遺骨",
+          "count": 9064
+        },
+        {
+          "itemId": 909,
+          "name": "傑勒比結晶",
+          "count": 11115
+        },
+        {
+          "itemId": 1002,
+          "name": "鐵礦石",
+          "count": 11026
+        },
+        {
+          "itemId": 7012,
+          "name": "強韌鱗梗",
+          "count": 9037
+        },
+        {
+          "itemId": 962,
+          "name": "觸鬚",
+          "count": 7127
+        },
+        {
+          "itemId": 954,
+          "name": "發亮鱗片",
+          "count": 7089
+        },
+        {
+          "itemId": 733,
+          "name": "受損的鑽石",
+          "count": 7917
+        },
+        {
+          "itemId": 4114,
+          "name": "艾吉歐蜈蚣卡片",
+          "count": 154
+        },
+        {
+          "itemId": 4079,
+          "name": "螳螂卡片",
+          "count": 120
+        },
+        {
+          "itemId": 4133,
+          "name": "幽靈劍士卡片",
+          "count": 51
+        },
+        {
+          "itemId": 4075,
+          "name": "艾斯蜘蛛卡片",
+          "count": 39
+        },
+        {
+          "itemId": 4280,
+          "name": "邪惡向日葵卡片",
+          "count": 24
+        },
+        {
+          "itemId": 4115,
+          "name": "赤蒼蠅卡片",
+          "count": 28
+        },
+        {
+          "itemId": 4122,
+          "name": "小惡魔卡片",
+          "count": 22
+        },
+        {
+          "itemId": 4127,
+          "name": "夢魘卡片",
+          "count": 36
+        },
+        {
+          "itemId": 4187,
+          "name": "幽靈弓箭手卡片",
+          "count": 17
+        },
+        {
+          "itemId": 4185,
+          "name": "飛行魔書卡片",
+          "count": 32
+        },
+        {
+          "itemId": 4102,
+          "name": "白幽靈卡片",
+          "count": 14
+        },
+        {
+          "itemId": 4033,
+          "name": "波波利卡片",
+          "count": 14
+        }
+      ],
+      "characters": [
+        {
+          "name": "農夫一號",
+          "jobName": "流氓",
+          "map": "cmd_fild02",
+          "zeny": 68420000,
+          "inventory": [
+            {
+              "itemId": 954,
+              "name": "發亮鱗片",
+              "count": 610
+            },
+            {
+              "itemId": 4114,
+              "name": "艾吉歐蜈蚣卡片",
+              "count": 5
+            }
+          ]
+        },
+        {
+          "name": "農夫二號",
+          "jobName": "流氓",
+          "map": "moc_fild17",
+          "zeny": 54110000,
+          "inventory": [
+            {
+              "itemId": 952,
+              "name": "仙人掌刺",
+              "count": 790
+            },
+            {
+              "itemId": 4115,
+              "name": "赤蒼蠅卡片",
+              "count": 3
+            }
+          ]
+        },
+        {
+          "name": "農夫三號",
+          "jobName": "獵人",
+          "map": "gl_knt01",
+          "zeny": 47890000,
+          "inventory": [
+            {
+              "itemId": 7012,
+              "name": "強韌鱗梗",
+              "count": 540
+            },
+            {
+              "itemId": 4185,
+              "name": "飛行魔書卡片",
+              "count": 4
+            }
+          ]
+        },
+        {
+          "name": "農夫四號",
+          "jobName": "獵人",
+          "map": "geffen_fild06",
+          "zeny": 39560000,
+          "inventory": [
+            {
+              "itemId": 1064,
+              "name": "鞭繩",
+              "count": 830
+            },
+            {
+              "itemId": 4280,
+              "name": "邪惡向日葵卡片",
+              "count": 2
+            }
+          ]
+        },
+        {
+          "name": "農夫五號",
+          "jobName": "賢者",
+          "map": "yuno_fild03",
+          "zeny": 61300000,
+          "inventory": [
+            {
+              "itemId": 962,
+              "name": "觸鬚",
+              "count": 670
+            },
+            {
+              "itemId": 4033,
+              "name": "波波利卡片",
+              "count": 2
+            }
+          ]
+        },
+        {
+          "name": "倉管六號",
+          "jobName": "商人",
+          "map": "morocc",
+          "zeny": 125430000,
+          "inventory": [
+            {
+              "itemId": 909,
+              "name": "傑勒比結晶",
+              "count": 1500
+            },
+            {
+              "itemId": 757,
+              "name": "鋁原石",
+              "count": 280
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

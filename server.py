@@ -1,0 +1,284 @@
+#!/usr/bin/env python3
+"""RO 庫存檢視器本機伺服器（純 Python 標準函式庫，免 pip install）。
+
+安全設計：
+- 僅綁定 127.0.0.1（本機回環，外部網路無法連線）。
+- 每次啟動產生隨機 CSRF Token，所有寫入與同步 POST 請求皆須驗證 X-CSRF-Token。
+- /api/accounts 永不回傳密碼明文，只回傳是否已設定密碼（hasPassword）。
+- 帳號與密碼僅存於使用者本機目錄，已列於 .gitignore。
+"""
+import datetime
+import http.server
+import json
+import os
+import secrets
+import socketserver
+import sys
+import threading
+import urllib.parse
+import webbrowser
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, ROOT)
+
+import login as auth
+import sync_inventory as sync_mod
+
+HOST = '127.0.0.1'
+DEFAULT_PORT = int(os.environ.get('RO_VIEWER_PORT', '8765'))
+CSRF_TOKEN = secrets.token_hex(16)
+
+_SYNC_LOCK = threading.Lock()
+_SYNC_STATE = {
+    'running': False,
+    'message': '尚未同步',
+    'done': 0,
+    'total': 0,
+    'error': '',
+    'updatedAt': '',
+}
+
+
+def _read_json(path, default):
+    if not os.path.isfile(path):
+        return default
+    try:
+        with open(path, encoding='utf-8') as f:
+            return json.load(f)
+    except Exception:
+        return default
+
+
+def _write_json(path, obj, mode=None):
+    tmp = path + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(obj, f, ensure_ascii=False, indent=2)
+    if mode is not None:
+        try:
+            os.chmod(tmp, mode)
+        except Exception:
+            pass
+    os.replace(tmp, path)
+
+
+def _get_accounts_summary():
+    acc_cfg = _read_json(sync_mod.ACCOUNTS_FILE, {'accounts': {}, 'labels': {}})
+    pw_cfg = _read_json(auth.PASS_FILE, {})
+    accounts = acc_cfg.get('accounts') or {}
+    labels = acc_cfg.get('labels') or {}
+    has_default_pw = bool(pw_cfg.get('_default'))
+    rows = []
+    for acc_id, chars in accounts.items():
+        rows.append({
+            'id': acc_id,
+            'label': labels.get(acc_id, ''),
+            'charCount': len(chars) if isinstance(chars, dict) else 0,
+            'hasPassword': bool(pw_cfg.get(acc_id)) or has_default_pw,
+        })
+    return {'accounts': rows, 'hasDefaultPassword': has_default_pw}
+
+
+def _save_account(payload):
+    action = payload.get('action') or 'upsert'
+    acc_id = str(payload.get('id') or '').strip()
+    if not acc_id:
+        raise ValueError('帳號不可空白')
+
+    acc_cfg = _read_json(sync_mod.ACCOUNTS_FILE, {'accounts': {}, 'labels': {}})
+    acc_cfg.setdefault('accounts', {})
+    acc_cfg.setdefault('labels', {})
+    pw_cfg = _read_json(auth.PASS_FILE, {})
+
+    if action == 'delete':
+        acc_cfg['accounts'].pop(acc_id, None)
+        acc_cfg['labels'].pop(acc_id, None)
+        pw_cfg.pop(acc_id, None)
+    else:
+        label = str(payload.get('label') or '').strip()
+        password = str(payload.get('password') or '')
+        acc_cfg['accounts'].setdefault(acc_id, {})
+        if label:
+            acc_cfg['labels'][acc_id] = label
+        elif acc_id in acc_cfg['labels']:
+            del acc_cfg['labels'][acc_id]
+        if password:
+            pw_cfg[acc_id] = password
+
+    _write_json(sync_mod.ACCOUNTS_FILE, acc_cfg)
+    _write_json(auth.PASS_FILE, pw_cfg, mode=0o600)
+    return _get_accounts_summary()
+
+
+def _run_sync_worker():
+    try:
+        accounts, labels = sync_mod.load_accounts_config()
+        if not accounts:
+            raise ValueError('尚未設定任何帳號，請先在「帳號設定」新增帳號')
+        names_map = sync_mod.load_item_names()
+        targets = list(accounts.keys())
+        auth.reset_login_guard()
+        with _SYNC_LOCK:
+            _SYNC_STATE.update({'total': len(targets), 'done': 0, 'error': ''})
+        out_accounts = []
+        for idx, acc in enumerate(targets, 1):
+            with _SYNC_LOCK:
+                _SYNC_STATE['message'] = f'正在同步第 {idx}/{len(targets)} 個帳號：{labels.get(acc) or acc} …'
+            out_accounts.append(sync_mod.fetch_account(acc, accounts[acc], labels.get(acc), names_map))
+            with _SYNC_LOCK:
+                _SYNC_STATE['done'] = idx
+        now_s = datetime.datetime.now().strftime('%Y-%m-%d %H:%M')
+        payload = {'updatedAt': now_s, 'accounts': out_accounts}
+        sync_mod.write_atomic(sync_mod.OUT_FILE, payload)
+        with _SYNC_LOCK:
+            _SYNC_STATE.update({
+                'running': False,
+                'message': f'同步完成（{len(out_accounts)} 個帳號，更新時間 {now_s}）',
+                'updatedAt': now_s,
+                'error': '',
+            })
+    except Exception as e:
+        with _SYNC_LOCK:
+            _SYNC_STATE.update({
+                'running': False,
+                'error': str(e),
+                'message': f'同步失敗：{e}',
+            })
+
+
+def _start_sync():
+    with _SYNC_LOCK:
+        if _SYNC_STATE['running']:
+            return False, dict(_SYNC_STATE)
+        _SYNC_STATE.update({
+            'running': True,
+            'message': '準備開始同步…',
+            'done': 0,
+            'total': 0,
+            'error': '',
+        })
+    t = threading.Thread(target=_run_sync_worker, daemon=True)
+    t.start()
+    return True, dict(_SYNC_STATE)
+
+
+class ViewerHandler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        # 簡潔輸出，絕不記錄任何請求 body 或密碼
+        sys.stdout.write('[server] %s\n' % (fmt % args))
+        sys.stdout.flush()
+
+    def _send_json(self, status, obj):
+        blob = json.dumps(obj, ensure_ascii=False).encode('utf-8')
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json; charset=utf-8')
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('Content-Length', str(len(blob)))
+        self.end_headers()
+        self.wfile.write(blob)
+
+    def _send_html(self, html_text):
+        blob = html_text.encode('utf-8')
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/html; charset=utf-8')
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('Content-Length', str(len(blob)))
+        self.end_headers()
+        self.wfile.write(blob)
+
+    def _check_csrf(self):
+        tok = self.headers.get('X-CSRF-Token', '')
+        if not secrets.compare_digest(tok, CSRF_TOKEN):
+            self._send_json(403, {'error': '無效的本機驗證碼，請重新整理頁面'})
+            return False
+        return True
+
+    def _read_body_json(self):
+        length = int(self.headers.get('Content-Length') or 0)
+        if length > 1024 * 1024:
+            raise ValueError('請求內容過大')
+        raw = self.rfile.read(length) if length > 0 else b'{}'
+        return json.loads(raw.decode('utf-8'))
+
+    def do_GET(self):
+        path = urllib.parse.urlparse(self.path).path
+        if path in ('/', '/index.html', '/dashboard.html'):
+            html_path = os.path.join(ROOT, 'dashboard.html')
+            with open(html_path, encoding='utf-8') as f:
+                html = f.read()
+            inject = (
+                f'<script>window.__RO_LOCAL_SERVER__=true;'
+                f'window.__RO_CSRF__={json.dumps(CSRF_TOKEN)};</script>'
+            )
+            html = html.replace('</head>', inject + '\n  </head>', 1)
+            self._send_html(html)
+            return
+        if path == '/api/data':
+            if os.path.isfile(sync_mod.OUT_FILE):
+                data = _read_json(sync_mod.OUT_FILE, None)
+                if data and isinstance(data.get('accounts'), list):
+                    self._send_json(200, data)
+                    return
+            self._send_json(200, sync_mod.build_demo_data())
+            return
+        if path == '/api/accounts':
+            self._send_json(200, _get_accounts_summary())
+            return
+        if path == '/api/sync/status':
+            with _SYNC_LOCK:
+                self._send_json(200, dict(_SYNC_STATE))
+            return
+        self._send_json(404, {'error': 'not found'})
+
+    def do_POST(self):
+        if not self._check_csrf():
+            return
+        path = urllib.parse.urlparse(self.path).path
+        if path == '/api/accounts':
+            try:
+                body = self._read_body_json()
+                summary = _save_account(body)
+                self._send_json(200, summary)
+            except Exception as e:
+                self._send_json(400, {'error': str(e)})
+            return
+        if path == '/api/sync':
+            started, st = _start_sync()
+            self._send_json(202 if started else 409, st)
+            return
+        self._send_json(404, {'error': 'not found'})
+
+
+class ThreadingTCPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+def create_server(port=DEFAULT_PORT):
+    for p in (port, 0):
+        try:
+            return ThreadingTCPServer((HOST, p), ViewerHandler)
+        except OSError:
+            continue
+    raise RuntimeError('無法綁定本機埠號')
+
+
+def main():
+    no_browser = '--no-browser' in sys.argv
+    srv = create_server(DEFAULT_PORT)
+    actual_port = srv.server_address[1]
+    url = f'http://{HOST}:{actual_port}/'
+    print(f'RO 庫存檢視器已啟動：{url}', flush=True)
+    print('（僅限本機連線；關閉本視窗即可停止服務）', flush=True)
+    if not no_browser:
+        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        print('\n已停止服務。', flush=True)
+    finally:
+        srv.server_close()
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
