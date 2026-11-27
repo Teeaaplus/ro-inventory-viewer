@@ -392,9 +392,9 @@
         return JOB_MAP[s] || JOB_MAP[s.toLowerCase()] || s;
       }
       function resolveName(it) {
-        if (it && it.name) return it.name;
         var id = it && it.itemId != null ? String(it.itemId) : '';
-        return ITEM_NAMES[id] || id;
+        if (it && it.name && String(it.name) !== id) return it.name;
+        return ITEM_NAMES[id] || (it && it.name) || id;
       }
       function itemGroupKey(it) {
         var id = it && it.itemId != null ? String(it.itemId) : '';
@@ -1224,7 +1224,13 @@
             if (st.running) {
               pollTimer = setTimeout(pollSync, 1500);
             } else if (!st.error) {
-              apiFetch('/api/data').then(loadData).catch(function () {});
+              Promise.all([
+                apiFetch('/api/item-names').catch(function () { return null; }),
+                apiFetch('/api/data').catch(function () { return null; })
+              ]).then(function (pair) {
+                if (pair[0] && typeof pair[0] === 'object') Object.assign(ITEM_NAMES, pair[0]);
+                if (pair[1]) loadData(pair[1]);
+              });
             }
           }).catch(function () { setSyncRunningUI(false); });
         }
@@ -1257,7 +1263,15 @@
             pollSync();
           }
         }).catch(function () {});
-        apiFetch('/api/data').then(loadData).catch(function () { loadData(DEMO_DATA); });
+        Promise.all([
+          apiFetch('/api/item-names').catch(function () { return null; }),
+          apiFetch('/api/data').catch(function () { return DEMO_DATA; })
+        ]).then(function (pair) {
+          if (pair[0] && typeof pair[0] === 'object') {
+            Object.assign(ITEM_NAMES, pair[0]);
+          }
+          loadData(pair[1] || DEMO_DATA);
+        });
       } else {
         loadData(DEMO_DATA);
         if (location.protocol === 'http:' || location.protocol === 'https:') {

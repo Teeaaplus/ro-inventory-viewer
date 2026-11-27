@@ -52,6 +52,14 @@ ro-inventory-viewer/
 - **DNS Rebinding 與 CSRF 防護**：本機伺服器僅監聽 `127.0.0.1`，所有請求都會檢查 `Host` 標頭，寫入／同步 `POST` 皆須驗證隨機 `X-CSRF-Token` 與 `Origin`；移除帳號時也會同步刪除對應的本機 cookie 檔。
 - **服務條款提醒**：自動登入與資料抓取是否符合 `ro-idle.app` 的使用規範，請自行確認並審慎評估風險。
 
+## 更新物品名稱資料庫（含自訂道具與裝備洞數）
+
+如果畫面出現只顯示編號的道具（例如新開放或站上自訂物品），可免登入直接從 `ro-idle.app` 公開資料庫更新本機快取（首次自動同步時也會自動抓取一次）：
+
+```bash
+python src/sync_inventory.py --update-items
+```
+
 ## 執行測試
 
 ```bash

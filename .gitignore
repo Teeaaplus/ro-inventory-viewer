@@ -6,6 +6,7 @@ cookies/
 ck_*
 inventory.json
 way.json
+item_names_cache.json
 *.log
 __pycache__/
 *.py[cod]

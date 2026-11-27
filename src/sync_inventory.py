@@ -18,8 +18,10 @@ import datetime
 import json
 import os
 import random
+import re
 import sys
 import time
+import urllib.request
 
 SRC_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(SRC_DIR)
@@ -31,6 +33,7 @@ import login as auth
 
 ACCOUNTS_FILE = os.environ.get('RO_ACCOUNTS_FILE', os.path.join(ROOT, 'accounts.json'))
 ITEM_NAMES_FILE = os.environ.get('RO_ITEM_NAMES_FILE', os.path.join(DATA_DIR, 'item_names.json'))
+ITEM_CACHE_FILE = os.environ.get('RO_ITEM_CACHE_FILE', os.path.join(ROOT, 'item_names_cache.json'))
 OUT_FILE = os.environ.get('RO_INV_OUT', os.path.join(ROOT, 'inventory.json'))
 
 # 慢速節流參數（可用環境變數微調，預設比一般腳本更保守以降低風控風險）
@@ -95,21 +98,142 @@ def _translate_job(raw_job):
     return JOB_MAP.get(s) or JOB_MAP.get(s.lower()) or s
 
 
-def load_item_names(path=ITEM_NAMES_FILE):
-    if not os.path.isfile(path):
+def _extract_js_array(text, key):
+    """從 ro-idle.app 公開靜態內容包 JS 中抽出 key:[...] 區塊（純 Python，免 Node）。"""
+    m = re.search(rf'(?:^|[,{{])\s*{re.escape(key)}\s*:\s*\[', text)
+    if not m:
+        return ''
+    start = m.end() - 1
+    depth = 0
+    in_str = None
+    esc = False
+    for i in range(start, len(text)):
+        ch = text[i]
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == '\\':
+                esc = True
+            elif ch == in_str:
+                in_str = None
+        else:
+            if ch in ('"', "'", '`'):
+                in_str = ch
+            elif ch == '[':
+                depth += 1
+            elif ch == ']':
+                depth -= 1
+                if depth == 0:
+                    return text[start:i + 1]
+    return ''
+
+
+def parse_pack_items(js_text):
+    """解析公開靜態內容包內的 items / equipment，回傳 {int_id: [weight, name]}。"""
+    out = {}
+    for sec_key in ('items', 'equipment'):
+        arr_text = _extract_js_array(js_text, sec_key)
+        if not arr_text:
+            continue
+        depth = 0
+        in_str = None
+        esc = False
+        obj_start = None
+        for i, ch in enumerate(arr_text):
+            if in_str:
+                if esc:
+                    esc = False
+                elif ch == '\\':
+                    esc = True
+                elif ch == in_str:
+                    in_str = None
+            else:
+                if ch in ('"', "'", '`'):
+                    in_str = ch
+                elif ch == '{':
+                    if depth == 0:
+                        obj_start = i
+                    depth += 1
+                elif ch == '}':
+                    depth -= 1
+                    if depth == 0 and obj_start is not None:
+                        obj = arr_text[obj_start:i + 1]
+                        mid = re.search(r'(?:^|[,{])\s*id\s*:\s*(\d+)\b', obj)
+                        mname = re.search(r'(?:^|[,{])\s*name\s*:\s*(`[^`]*`|"[^"]*"|\'[^\']*\')', obj)
+                        mw = re.search(r'(?:^|[,{])\s*weight\s*:\s*(\d+)\b', obj)
+                        mslots = re.search(r'(?:^|[,{])\s*slots\s*:\s*(\d+)\b', obj)
+                        if mid and mname:
+                            iid = int(mid.group(1))
+                            nm = mname.group(1)[1:-1]
+                            w = int(mw.group(1)) if mw else 0
+                            sl = int(mslots.group(1)) if mslots else 0
+                            if sl > 0 and not nm.endswith(']'):
+                                nm = f'{nm}[{sl}]'
+                            out[iid] = [w, nm]
+                        obj_start = None
+    return out
+
+
+def update_item_names_cache(base_url=None, cache_path=None, timeout=20):
+    """從 ro-idle.app 公開資料庫頁面更新本機物品名稱快取（免登入、純靜態 GET）。"""
+    base = (base_url or auth.BASE_URL).rstrip('/')
+    dest = cache_path or ITEM_CACHE_FILE
+    req_db = urllib.request.Request(
+        f'{base}/info/database?type=items',
+        headers={'User-Agent': 'ro-inventory-viewer/1.0'},
+    )
+    with urllib.request.urlopen(req_db, timeout=timeout) as resp:
+        html = resp.read().decode('utf-8', errors='replace')
+    m = re.search(r'href="(/assets/pack-[^"]+\.js)"', html)
+    if not m:
+        raise RuntimeError('在公開資料庫頁面找不到內容包路徑（/assets/pack-*.js）')
+    pack_path = m.group(1)
+    req_pack = urllib.request.Request(
+        f'{base}{pack_path}',
+        headers={'User-Agent': 'ro-inventory-viewer/1.0'},
+    )
+    with urllib.request.urlopen(req_pack, timeout=timeout) as resp:
+        js_text = resp.read().decode('utf-8', errors='replace')
+    parsed = parse_pack_items(js_text)
+    if not parsed:
+        raise RuntimeError('無法從公開內容包解析物品資料')
+    payload = {
+        'updatedAt': datetime.datetime.now().strftime('%Y-%m-%d %H:%M'),
+        'packAsset': pack_path,
+        'items': {str(k): v for k, v in sorted(parsed.items())},
+    }
+    write_atomic(dest, payload)
+    return {k: v[1] for k, v in parsed.items()}
+
+
+def _read_names_file(path):
+    if not path or not os.path.isfile(path):
         return {}
     try:
         with open(path, encoding='utf-8') as f:
             raw = json.load(f)
+        if isinstance(raw, dict) and isinstance(raw.get('items'), dict):
+            raw = raw['items']
         out = {}
         for k, v in raw.items():
+            iid = _safe_int(k, None)
+            if iid is None:
+                continue
             if isinstance(v, list) and len(v) >= 2:
-                out[int(k)] = str(v[1])
+                out[iid] = str(v[1])
             elif isinstance(v, str):
-                out[int(k)] = v
+                out[iid] = v
         return out
     except Exception:
         return {}
+
+
+def load_item_names(path=None, cache_path=None):
+    """載入內建物品對照表，並以本機公開資料庫快取（item_names_cache.json）補齊最新與自訂道具。"""
+    base_map = _read_names_file(ITEM_NAMES_FILE if path is None else path)
+    cache_map = _read_names_file(ITEM_CACHE_FILE if cache_path is None else cache_path)
+    base_map.update(cache_map)
+    return base_map
 
 
 def load_accounts_config(path=ACCOUNTS_FILE):
@@ -580,10 +704,16 @@ def write_atomic(path, payload):
 
 def main():
     ap = argparse.ArgumentParser(description='RO 庫存與倉庫慢速唯讀同步工具')
-    ap.add_argument('--demo', action='store_true', help='輸出內建測試資料到 sample_inventory.json')
+    ap.add_argument('--demo', action='store_true', help='輸出內建測試資料到 data/sample_inventory.json')
+    ap.add_argument('--update-items', action='store_true', help='從 ro-idle.app 公開資料庫更新本機物品名稱快取')
     ap.add_argument('-o', '--output', default='', help='指定輸出檔路徑')
     ap.add_argument('accounts', nargs='*', help='僅同步指定帳號（省略則同步全部）')
     args = ap.parse_args()
+
+    if args.update_items:
+        updated = update_item_names_cache()
+        print(f'已更新本機物品名稱快取：{ITEM_CACHE_FILE}（共 {len(updated)} 筆）')
+        return 0
 
     if args.demo:
         dest = args.output or os.path.join(DATA_DIR, 'sample_inventory.json')

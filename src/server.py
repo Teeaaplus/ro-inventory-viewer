@@ -118,6 +118,11 @@ def _run_sync_worker():
         accounts, labels = sync_mod.load_accounts_config()
         if not accounts:
             raise ValueError('尚未設定任何帳號，請先在「帳號設定」新增帳號')
+        if not os.path.isfile(sync_mod.ITEM_CACHE_FILE):
+            try:
+                sync_mod.update_item_names_cache()
+            except Exception as e:
+                print(f'[sync] 略過公開物品資料庫更新：{e}', flush=True)
         names_map = sync_mod.load_item_names()
         targets = list(accounts.keys())
         with _SYNC_LOCK:
@@ -289,6 +294,10 @@ class ViewerHandler(http.server.BaseHTTPRequestHandler):
         if path == '/api/accounts':
             self._send_json(200, _get_accounts_summary())
             return
+        if path == '/api/item-names':
+            names = sync_mod.load_item_names()
+            self._send_json(200, {str(k): v for k, v in names.items()})
+            return
         if path == '/api/sync/status':
             with _SYNC_LOCK:
                 self._send_json(200, dict(_SYNC_STATE))
@@ -314,6 +323,13 @@ class ViewerHandler(http.server.BaseHTTPRequestHandler):
         if path == '/api/sync/stop':
             st = _stop_sync()
             self._send_json(200, st)
+            return
+        if path == '/api/items/refresh':
+            try:
+                updated = sync_mod.update_item_names_cache()
+                self._send_json(200, {'count': len(updated), 'items': {str(k): v for k, v in updated.items()}})
+            except Exception as e:
+                self._send_json(502, {'error': f'更新物品資料庫失敗：{e}'})
             return
         self._send_json(404, {'error': 'not found'})
 

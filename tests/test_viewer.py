@@ -213,6 +213,28 @@ class TestViewerCore(unittest.TestCase):
                 login.PASS_FILE = orig_pw
                 login.COOKIE_DIR = orig_ck
 
+    def test_public_pack_parser_and_cache_overlay(self):
+        sample_js = (
+            'var e={version:1,items:['
+            '{id:1752,name:`火箭矢`,weight:2},'
+            '{id:2316,name:`鋼鐵鎧甲`,weight:450,slots:1},'
+            '{id:900001,name:`全服廣播`,weight:0}'
+            ']};export{e};'
+        )
+        parsed = sync_inventory.parse_pack_items(sample_js)
+        self.assertEqual(parsed[1752], [2, '火箭矢'])
+        self.assertEqual(parsed[2316], [450, '鋼鐵鎧甲[1]'])
+        self.assertEqual(parsed[900001], [0, '全服廣播'])
+
+        with tempfile.TemporaryDirectory() as td:
+            cache_p = os.path.join(td, 'cache.json')
+            with open(cache_p, 'w', encoding='utf-8') as f:
+                json.dump({'items': {'1752': [2, '火箭矢'], '900001': [0, '全服廣播']}}, f, ensure_ascii=False)
+            merged = sync_inventory.load_item_names(cache_path=cache_p)
+            self.assertEqual(merged[1752], '火箭矢')
+            self.assertEqual(merged[900001], '全服廣播')
+            self.assertIn(501, merged)
+
     def test_repo_hygiene_and_line_endings(self):
         self.assertTrue(os.path.isfile(os.path.join(ROOT, 'LICENSE')))
         self.assertTrue(os.path.isfile(os.path.join(ROOT, 'data', 'item_names.json')))
@@ -332,7 +354,9 @@ class TestLiveLocalServer(unittest.TestCase):
                 self.assertEqual(res_del['accounts'], [])
                 self.assertFalse(os.path.isfile(ck_file))
 
-                # 5. POST /api/sync/stop with valid CSRF returns 200
+                # 5. GET /api/item-names returns item map & POST /api/sync/stop with valid CSRF returns 200
+                imap = json.loads(urllib.request.urlopen(base + '/api/item-names').read().decode('utf-8'))
+                self.assertGreater(len(imap), 1000)
                 req_stop_ok = urllib.request.Request(
                     base + '/api/sync/stop', data=b'{}',
                     headers={'X-CSRF-Token': srv_mod.CSRF_TOKEN}, method='POST',
