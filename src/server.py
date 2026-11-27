@@ -96,6 +96,7 @@ def _save_account(payload):
         acc_cfg['accounts'].pop(acc_id, None)
         acc_cfg['labels'].pop(acc_id, None)
         pw_cfg.pop(acc_id, None)
+        auth.delete_cookie(acc_id)
     else:
         label = str(payload.get('label') or '').strip()
         password = str(payload.get('password') or '')
@@ -231,7 +232,24 @@ class ViewerHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(blob)
 
+    def _check_host(self):
+        host = (self.headers.get('Host') or '').strip().lower()
+        port = self.server.server_address[1]
+        allowed = {f'127.0.0.1:{port}', f'localhost:{port}'}
+        if port == 80:
+            allowed.update({'127.0.0.1', 'localhost'})
+        if host not in allowed:
+            self._send_json(403, {'error': '拒絕非本機 Host 來源連線'})
+            return False
+        return True
+
     def _check_csrf(self):
+        origin = (self.headers.get('Origin') or '').strip().lower()
+        if origin:
+            port = self.server.server_address[1]
+            if origin not in {f'http://127.0.0.1:{port}', f'http://localhost:{port}'}:
+                self._send_json(403, {'error': '拒絕跨站 Origin 請求'})
+                return False
         tok = self.headers.get('X-CSRF-Token', '')
         if not secrets.compare_digest(tok, CSRF_TOKEN):
             self._send_json(403, {'error': '無效的本機驗證碼，請重新整理頁面'})
@@ -246,6 +264,8 @@ class ViewerHandler(http.server.BaseHTTPRequestHandler):
         return json.loads(raw.decode('utf-8'))
 
     def do_GET(self):
+        if not self._check_host():
+            return
         path = urllib.parse.urlparse(self.path).path
         if path in ('/', '/index.html', '/dashboard.html'):
             html_path = os.path.join(ROOT, 'dashboard.html')
@@ -276,7 +296,7 @@ class ViewerHandler(http.server.BaseHTTPRequestHandler):
         self._send_json(404, {'error': 'not found'})
 
     def do_POST(self):
-        if not self._check_csrf():
+        if not self._check_host() or not self._check_csrf():
             return
         path = urllib.parse.urlparse(self.path).path
         if path == '/api/accounts':

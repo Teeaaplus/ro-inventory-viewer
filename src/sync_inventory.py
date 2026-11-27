@@ -126,22 +126,53 @@ def load_accounts_config(path=ACCOUNTS_FILE):
     return accounts, labels
 
 
+def _safe_int(val, default=0):
+    try:
+        if val is None or isinstance(val, bool):
+            return default
+        return int(val)
+    except (TypeError, ValueError):
+        return default
+
+
+def _extract_equipped_uids(equipment):
+    if not isinstance(equipment, dict):
+        return set()
+    uids = set()
+    for v in equipment.values():
+        if isinstance(v, (str, int)) and not isinstance(v, bool):
+            uids.add(v)
+        elif isinstance(v, dict):
+            u = v.get('uid')
+            if isinstance(u, (str, int)) and not isinstance(u, bool):
+                uids.add(u)
+    return uids
+
+
 def _normalize_items(raw_items, names_map, equipped_uids=None):
     agg = {}
-    eq_set = set(equipped_uids or ())
+    eq_set = {u for u in (equipped_uids or ()) if isinstance(u, (str, int)) and not isinstance(u, bool)}
     for it in raw_items or []:
         if not isinstance(it, dict):
             continue
-        iid = it.get('itemId') or it.get('id')
+        iid = _safe_int(it.get('itemId') if it.get('itemId') is not None else it.get('id'), None)
         if iid is None:
             continue
-        iid = int(iid)
-        qty = int(it.get('qty') or it.get('count') or it.get('amount') or 1)
-        name = it.get('name') or names_map.get(iid) or str(iid)
-        refine = int(it.get('refine') or 0)
-        cards = tuple(sorted(int(c) for c in (it.get('cards') or []) if c is not None))
+        qty = _safe_int(it.get('qty') or it.get('count') or it.get('amount'), 1)
+        if qty <= 0:
+            qty = 1
+        name = str(it.get('name')) if it.get('name') else (names_map.get(iid) or str(iid))
+        refine = max(0, _safe_int(it.get('refine'), 0))
+        raw_cards = it.get('cards') if isinstance(it.get('cards'), list) else []
+        card_ids = []
+        for c in raw_cards:
+            cid = _safe_int(c, None)
+            if cid is not None:
+                card_ids.append(cid)
+        cards = tuple(sorted(card_ids))
         uid = it.get('uid')
-        equipped = bool(it.get('equipped') or (uid is not None and uid in eq_set))
+        uid_hashable = isinstance(uid, (str, int)) and not isinstance(uid, bool)
+        equipped = bool(it.get('equipped') or (uid_hashable and uid in eq_set))
         key = (iid, refine, cards, equipped)
         if key not in agg:
             rec = {'itemId': iid, 'name': name, 'count': 0}
@@ -212,7 +243,9 @@ def fetch_account(acc, char_map, label, names_map, on_status=None, stop_event=No
     resolved_chars = []
     if char_map and isinstance(char_map, dict):
         for cname, cid in char_map.items():
-            resolved_chars.append((str(cname), int(cid)))
+            cid_int = _safe_int(cid, None)
+            if cid_int is not None:
+                resolved_chars.append((str(cname), cid_int))
     else:
         if on_status:
             on_status(f'正在讀取 {label or acc} 的角色清單…')
@@ -221,13 +254,14 @@ def fetch_account(acc, char_map, label, names_map, on_status=None, stop_event=No
         if not isinstance(chars_raw, list):
             raise auth.AccountFail(f'帳號 {acc} 角色清單格式異常', fatal=False)
         for c in chars_raw:
-            if isinstance(c, dict) and c.get('id') is not None:
-                cid = int(c['id'])
-                cname = str(c.get('name') or cid)
-                resolved_chars.append((cname, cid))
-                raw_job = c.get('jobName') or c.get('job') or ''
-                if raw_job:
-                    job_by_id[cid] = _translate_job(raw_job)
+            if isinstance(c, dict):
+                cid = _safe_int(c.get('id'), None)
+                if cid is not None:
+                    cname = str(c.get('name') or cid)
+                    resolved_chars.append((cname, cid))
+                    raw_job = c.get('jobName') or c.get('job') or ''
+                    if raw_job:
+                        job_by_id[cid] = _translate_job(raw_job)
 
     # 3. 逐隻讀取角色背包（連續 2 隻失敗即跳過該帳其餘角色）
     characters = []
@@ -250,14 +284,14 @@ def fetch_account(acc, char_map, label, names_map, on_status=None, stop_event=No
                 break
             continue
         consec_fail = 0
-        ch_info = body.get('character') or {}
-        eq_uids = set((body.get('equipment') or {}).values())
+        ch_info = body.get('character') if isinstance(body.get('character'), dict) else {}
+        eq_uids = _extract_equipped_uids(body.get('equipment'))
         job_name = _translate_job(ch_info.get('jobName') or ch_info.get('job')) or job_by_id.get(cid, '')
         characters.append({
             'name': ch_info.get('name') or cname,
             'jobName': job_name,
             'map': body.get('mapId') or ch_info.get('mapId') or '',
-            'zeny': int(ch_info.get('zeny') or 0),
+            'zeny': _safe_int(ch_info.get('zeny'), 0),
             'inventory': _normalize_items(body.get('inventory'), names_map, equipped_uids=eq_uids),
         })
 

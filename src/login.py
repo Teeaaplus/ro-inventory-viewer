@@ -4,10 +4,11 @@
 安全設計：
 - 嚴格唯讀防線：除 POST /api/auth/login 外，禁止任何非 GET 請求。
 - 密碼由 passwords.json 讀取，透過 curl --data @- 從 stdin 傳入，不出現在命令列或 log。
-- Cookie 檔存於 cookies/ck_<帳號>，建檔即設 0600 權限，優先沿用既有 session。
+- Cookie 檔存於 cookies/ck_<帳號>（含特殊字元時附雜湊避免碰撞），建檔即設 0600 權限（macOS/Linux）。
 - 內建 login guard：每次執行每個帳號最多 POST /api/auth/login 一次，失敗不重試。
 - 內建風控急停（StopRun）：遇到 HTTP 403/429/451、非 JSON 擋頁、或封鎖／驗證／頻率限制字樣立刻中止。
 """
+import hashlib
 import json
 import os
 import re
@@ -18,13 +19,16 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PASS_FILE = os.environ.get('RO_PASS_FILE', os.path.join(ROOT, 'passwords.json'))
 COOKIE_DIR = os.environ.get('RO_COOKIE_DIR', os.path.join(ROOT, 'cookies'))
 
+# 精準比對風控／封鎖／頻率限制／驗證字樣（避免誤中「背包容量限制」「裝備上鎖」等一般訊息）
 STOP_RE = re.compile(
-    r'\bban(ned)?\b|block|suspend|forbidden|verif|captcha|challenge|rate.?limit|too.?many|throttl|'
-    r'restrict|locked|violation|abuse|cheat|bot.?detect|cloudflare|access denied|'
-    r'封|違規|驗證|限制|鎖|頻繁|過快|異常登入',
+    r'\bban(ned)?\b|\bblocked\b|\bip.?block|suspend(ed)?|forbidden|captcha|turnstile|challenge|'
+    r'rate.?limit|too.?many|throttl|account.?restrict|login.?restrict|account.?locked|'
+    r'violation|abuse|cheat|bot.?detect|cloudflare|access denied|human.?verif|'
+    r'封號|封鎖|帳號封|永久封|停權|違規|驗證碼|人機驗證|異常登入|登入限制|頻率限制|請求限制|速率限制|鎖帳|鎖定帳號|帳號鎖|請求過於頻繁|過於頻繁|操作過快',
     re.I,
 )
 
+_SAFE_ACC_RE = re.compile(r'^[A-Za-z0-9_-]+$')
 _HTTP_MARKER_RE = re.compile(r'\r?\n__HTTP__(\d+)\s*$')
 _LOGIN_TRIED = set()
 
@@ -54,10 +58,28 @@ def _get_password(acc):
     return pw
 
 
-def _cookie_path(acc):
-    os.makedirs(COOKIE_DIR, exist_ok=True)
-    safe = ''.join(ch if ch.isalnum() or ch in ('_', '-', '.') else '_' for ch in str(acc))
-    return os.path.join(COOKIE_DIR, f'ck_{safe}')
+def _cookie_path(acc, create_dir=True):
+    if create_dir:
+        os.makedirs(COOKIE_DIR, exist_ok=True)
+    raw = str(acc)
+    if _SAFE_ACC_RE.match(raw):
+        return os.path.join(COOKIE_DIR, f'ck_{raw}')
+    safe = ''.join(ch if ch.isalnum() or ch in ('_', '-') else '_' for ch in raw)
+    digest = hashlib.sha256(raw.encode('utf-8')).hexdigest()[:8]
+    return os.path.join(COOKIE_DIR, f'ck_{safe}_{digest}')
+
+
+def delete_cookie(acc):
+    """移除指定帳號的本機 cookie 檔（包含舊版未加雜湊檔名）。"""
+    candidates = {_cookie_path(acc, create_dir=False)}
+    legacy_safe = ''.join(ch if ch.isalnum() or ch in ('_', '-', '.') else '_' for ch in str(acc))
+    candidates.add(os.path.join(COOKIE_DIR, f'ck_{legacy_safe}'))
+    for path in candidates:
+        try:
+            if os.path.isfile(path):
+                os.remove(path)
+        except OSError:
+            pass
 
 
 def req_http(acc, method, path, body=None, timeout=60):
@@ -156,7 +178,7 @@ def extract_error(js, raw='', curl_err=''):
 
 
 def req(acc, method, path, body=None, timeout=60):
-    """相容舊介面：對 ro-idle.app 發送請求並回傳解析後的 dict/list。"""
+    """簡化請求介面：對 ro-idle.app 發送請求並回傳解析後的 dict/list。"""
     code, js, raw, curl_err = req_http(acc, method, path, body=body, timeout=timeout)
     if js is not None:
         return js
@@ -193,18 +215,13 @@ def login_once(acc):
 
 
 def login(acc, force=False):
-    """檢查既有 session；若已失效則登入一次（同一次執行內受 login guard 保護）。"""
+    """便利包裝（內部仍走 classify 與 login_once，確保具備完整 StopRun 與單次登入保護）。"""
     if not force:
-        r = req(acc, 'GET', '/api/characters')
-        if (isinstance(r, dict) and 'characters' in r) or isinstance(r, list):
+        code, js, raw, _ = req_http(acc, 'GET', '/api/characters')
+        kind = classify(code, js, raw, want=None)
+        if kind == 'ok' and ((isinstance(js, dict) and 'characters' in js) or isinstance(js, list)):
             return {'ok': True, 'reused': True}
-    if acc in _LOGIN_TRIED:
-        return {'ok': False, 'error': 'login_guard_blocked'}
-    _LOGIN_TRIED.add(acc)
-    return req(acc, 'POST', '/api/auth/login', {
-        'username': acc,
-        'password': _get_password(acc),
-    })
+    return login_once(acc)
 
 
 def reset_login_guard():

@@ -1,250 +1,352 @@
 #!/usr/bin/env python3
-"""驗證 ro-inventory-viewer 獨立運作、慢速唯讀節流、風控急停、login guard、範例資料結構與零個人資訊外洩。"""
-import json, os, subprocess, sys, tempfile, time
+"""RO Inventory Viewer 單元與本機伺服器整合測試（標準 unittest 格式）。"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC_DIR = os.path.join(ROOT, 'src')
-sys.path.insert(0, SRC_DIR)
+if SRC_DIR not in sys.path:
+    sys.path.insert(0, SRC_DIR)
+
 import login
+import server as srv_mod
 import sync_inventory
 
-# 1. Demo data structure: 3 accounts with 4, 4, 6 characters
-demo = sync_inventory.build_demo_data()
-assert len(demo['accounts']) == 3
-counts = [len(a['characters']) for a in demo['accounts']]
-assert counts == [4, 4, 6], f'Expected [4, 4, 6], got {counts}'
-assert all(isinstance(a.get('storage'), list) and len(a['storage']) > 0 for a in demo['accounts'])
 
-# 2. Read-only guard, login guard, StopRun anti-ban guard, and pacing tests
-with tempfile.TemporaryDirectory() as td:
-    pw_file = os.path.join(td, 'pw.json')
-    with open(pw_file, 'w', encoding='utf-8') as f:
-        json.dump({'_default': 'dummy'}, f)
-    login.PASS_FILE = pw_file
-    login.COOKIE_DIR = os.path.join(td, 'cookies')
-    login.reset_login_guard()
+class TestViewerCore(unittest.TestCase):
+    def test_demo_data_structure(self):
+        demo = sync_inventory.build_demo_data()
+        self.assertEqual(len(demo['accounts']), 3)
+        counts = [len(a['characters']) for a in demo['accounts']]
+        self.assertEqual(counts, [4, 4, 6])
+        self.assertTrue(all(isinstance(a.get('storage'), list) and len(a['storage']) > 0 for a in demo['accounts']))
 
-    # 2a. Hard read-only guard rejects non-GET outside /api/auth/login
-    try:
-        login.req('demo_acc', 'POST', '/api/characters/1/commands', {'command': 'sell'})
-        raise AssertionError('Expected PermissionError for write POST')
-    except PermissionError:
-        pass
-
-    orig_run = subprocess.run
-    orig_sleep = time.sleep
-    sleeps = []
-    time.sleep = lambda s: sleeps.append(s)
-
-    try:
-        # 2b. Login guard blocks second login in same run & handles TimeoutExpired
-        calls = []
-        def fake_run(cmd, **kw):
-            calls.append(cmd)
-            if 'timeout' in kw and kw['timeout'] == 11:
-                raise subprocess.TimeoutExpired(cmd, kw['timeout'])
-            class R:
-                stdout = '{"ok": false}\n__HTTP__200'
-                returncode = 0
-                stderr = ''
-            return R()
-        subprocess.run = fake_run
-        r1 = login.login('demo_acc', force=True)
-        r2 = login.login('demo_acc', force=True)
-        assert r2 == {'ok': False, 'error': 'login_guard_blocked'}, r2
-        r3 = login.req('demo_acc', 'GET', '/api/storage', timeout=1)
-        assert r3 == {}, r3
-
-        # 2c. StopRun triggers immediately on HTTP 403/429, HTML block page, or ban/captcha keywords
-        for bad_out in (
-            '{"error":"forbidden"}\n__HTTP__403',
-            '{"error":"slow down"}\n__HTTP__429',
-            '<html><body>Just a moment... Cloudflare</body></html>\n__HTTP__200',
-            '{"error":{"code":"LIMIT","message":"請先通過驗證 captcha"}}\n__HTTP__200',
-            '{"error":{"code":"BLOCK","message":"請求過於頻繁，帳號暫時封鎖"}}\n__HTTP__200',
-        ):
-            login.reset_login_guard()
-            hit = []
-            def fake_stop(cmd, **kw):
-                hit.append(cmd)
-                class R:
-                    stdout = bad_out
-                    returncode = 0
-                    stderr = ''
-                return R()
-            subprocess.run = fake_stop
+    def test_cookie_path_no_collision_and_delete(self):
+        with tempfile.TemporaryDirectory() as td:
+            orig_dir = login.COOKIE_DIR
+            login.COOKIE_DIR = os.path.join(td, 'cookies')
             try:
-                sync_inventory.fetch_account('demo_acc', {}, '示範', {})
-                raise AssertionError(f'Expected StopRun for {bad_out!r}')
-            except login.StopRun:
-                assert len(hit) == 1, f'StopRun must not retry, got {len(hit)} calls'
+                p1 = login._cookie_path('a@b')
+                p2 = login._cookie_path('a#b')
+                self.assertNotEqual(p1, p2)
+                self.assertTrue(login._cookie_path('my_acc-1').endswith('ck_my_acc-1'))
+                with open(p1, 'w', encoding='utf-8') as f:
+                    f.write('dummy')
+                self.assertTrue(os.path.isfile(p1))
+                login.delete_cookie('a@b')
+                self.assertFalse(os.path.isfile(p1))
+            finally:
+                login.COOKIE_DIR = orig_dir
 
-        # 2d. Login failure raises AccountFail immediately (max 1 login, no retry)
-        login.reset_login_guard()
-        hit = []
-        def fake_bad_pw(cmd, **kw):
-            hit.append(cmd)
-            url = cmd[-1] if cmd[-1].startswith('http') else cmd[-3]
-            if url.endswith('/api/auth/login'):
-                out = '{"error":{"code":"INVALID_CREDENTIALS","message":"帳號或密碼錯誤"}}\n__HTTP__401'
-            else:
-                out = '{"error":{"code":"UNAUTHENTICATED","message":"請先登入"}}\n__HTTP__401'
-            class R:
-                stdout = out
-                returncode = 0
-                stderr = ''
-            return R()
-        subprocess.run = fake_bad_pw
-        try:
-            sync_inventory.fetch_account('demo_acc', {}, '示範', {})
-            raise AssertionError('Expected AccountFail on wrong password')
-        except login.AccountFail as e:
-            assert '帳號或密碼錯誤' in str(e), str(e)
-            assert len(hit) == 2, f'Expected 1 GET + 1 login, got {len(hit)}'
+    def test_readonly_guard(self):
+        with self.assertRaises(PermissionError):
+            login.req('demo_acc', 'POST', '/api/characters/1/commands', {'command': 'sell'})
 
-        # 2e. Multi-account sync: cookie reuse (0 login), 25-35s gap between accounts, job translation, refine/cards/equipped
-        sleeps.clear()
-        sync_inventory._LAST_REQ_TS[0] = 0.0
-        login_calls = []
-        def fake_ok(cmd, **kw):
-            url = [x for x in cmd if x.startswith('http')][0]
-            if '/api/auth/login' in url:
-                login_calls.append(url)
-                out = '{"ok": true}\n__HTTP__200'
-            elif url.endswith('/api/storage'):
-                out = '{"storage":{"items":[{"itemId":508,"qty":10},{"itemId":2316,"qty":1,"refine":7,"cards":[4031]},{"itemId":2316,"qty":2,"refine":0}]}}\n__HTTP__200'
-            elif url.endswith('/api/characters'):
-                out = '{"characters":[{"id":1,"name":"小騎","job":"lord_knight"}]}\n__HTTP__200'
-            else:
-                out = '{"snapshot":{"mapId":"prontera","character":{"name":"小騎","zeny":12345},"equipment":{"armor":"u1"},"inventory":[{"uid":"u1","itemId":2316,"qty":1,"refine":7,"cards":[4031]},{"uid":"u2","itemId":2316,"qty":1}]}}\n__HTTP__200'
-            class R:
-                stdout = out
-                returncode = 0
-                stderr = ''
-            return R()
-        subprocess.run = fake_ok
-        out_accts, errs = sync_inventory.sync_accounts(
-            ['acc1', 'acc2'],
-            {'acc1': {}, 'acc2': {}},
-            {'acc1': '一號', 'acc2': '二號'},
-            {508: '黃色藥草', 2316: '鋼鐵鎧甲', 4031: '大嘴鳥卡片'},
-            prev_file=os.path.join(td, 'none.json'),
+    def test_stop_re_precision(self):
+        # True positives: real restriction/block/captcha/rate-limit errors must trigger StopRun
+        for msg in (
+            '{"error":{"code":"LIMIT","message":"請先通過驗證碼 captcha"}}',
+            '{"error":{"code":"BLOCK","message":"請求過於頻繁，帳號暫時封鎖"}}',
+            '{"error":{"code":"RL","message":"rate limit exceeded"}}',
+        ):
+            with self.assertRaises(login.StopRun):
+                login.classify(200, json.loads(msg), msg)
+
+        # False positive guard: harmless gameplay errors must NOT trigger StopRun
+        for harmless in (
+            '{"error":{"code":"FULL","message":"背包容量限制"}}',
+            '{"error":{"code":"LOCKED_ITEM","message":"裝備已上鎖無法移動"}}',
+        ):
+            self.assertEqual(login.classify(400, json.loads(harmless), harmless), 'fail')
+
+    def test_defensive_item_and_equipment_parsing(self):
+        # equipment with dict/list values and malformed qty/refine/cards must not crash
+        eq = {'armor': 'u1', 'weapon': {'uid': 'u2'}, 'weird': ['not_hashable'], 'none': None}
+        uids = sync_inventory._extract_equipped_uids(eq)
+        self.assertEqual(uids, {'u1', 'u2'})
+
+        items = sync_inventory._normalize_items(
+            [
+                {'uid': 'u1', 'itemId': '2316', 'qty': 'bad', 'refine': '7', 'cards': [4031, {'bad': 1}, 'oops']},
+                {'uid': {'unhashable': 1}, 'itemId': 508, 'qty': 3, 'refine': 'not_num', 'cards': 'not_list'},
+                {'itemId': 'invalid_id', 'qty': 1},
+            ],
+            {2316: '鋼鐵鎧甲', 508: '黃色藥草'},
+            equipped_uids=uids,
         )
-        assert not errs, errs
-        assert len(login_calls) == 0, f'Valid cookie should not login, got {login_calls}'
-        assert [a['id'] for a in out_accts] == ['acc1', 'acc2']
-        assert out_accts[0]['characters'][0]['jobName'] == '騎士領主'
-        # Verify +7 carded armor and +0 armor stay separated in storage & equipped flag is preserved
-        armors_st = [x for x in out_accts[0]['storage'] if x['itemId'] == 2316]
-        assert len(armors_st) == 2, armors_st
-        assert any(x.get('refine') == 7 and x.get('cards') == [4031] for x in armors_st), armors_st
-        armors_inv = [x for x in out_accts[0]['characters'][0]['inventory'] if x['itemId'] == 2316]
-        assert len(armors_inv) == 2 and any(x.get('equipped') is True for x in armors_inv), armors_inv
-        acc_gaps = [s for s in sleeps if 25.0 <= s <= 35.0]
-        assert len(acc_gaps) == 1, f'Expected 1 account gap in 25-35s, got sleeps={sleeps}'
+        self.assertEqual(len(items), 2)
+        armor = [x for x in items if x['itemId'] == 2316][0]
+        self.assertEqual(armor['count'], 1)
+        self.assertEqual(armor['refine'], 7)
+        self.assertEqual(armor['cards'], [4031])
+        self.assertTrue(armor['equipped'])
 
-        # 2f. Cancel event interrupts sync cleanly without overwriting data
-        import threading as _th
-        cancel_ev = _th.Event()
-        cancel_ev.set()
-        try:
-            sync_inventory.sync_accounts(
-                ['acc1'], {'acc1': {}}, {'acc1': '一號'}, {}, stop_event=cancel_ev
-            )
-            raise AssertionError('Expected SyncCancelled when stop_event is set')
-        except sync_inventory.SyncCancelled:
-            pass
-    finally:
-        subprocess.run = orig_run
-        time.sleep = orig_sleep
+    def test_sync_guards_pacing_and_cancel(self):
+        with tempfile.TemporaryDirectory() as td:
+            pw_file = os.path.join(td, 'pw.json')
+            with open(pw_file, 'w', encoding='utf-8') as f:
+                json.dump({'_default': 'dummy'}, f)
+            orig_pw, orig_ck = login.PASS_FILE, login.COOKIE_DIR
+            orig_run, orig_sleep = subprocess.run, time.sleep
+            login.PASS_FILE = pw_file
+            login.COOKIE_DIR = os.path.join(td, 'cookies')
+            sleeps = []
+            time.sleep = lambda s: sleeps.append(s)
 
-# 3. Verify .gitignore protects sensitive files, project layout, script line endings, & optional env-based leak scan
-assert os.path.isfile(os.path.join(ROOT, 'LICENSE')), 'Missing LICENSE file'
-assert os.path.isfile(os.path.join(ROOT, 'data', 'item_names.json')), 'Missing data/item_names.json'
-assert os.path.isfile(os.path.join(ROOT, 'extras', 'ro-idle-exporter.user.js')), 'Missing extras/ro-idle-exporter.user.js'
-assert len(sync_inventory.load_item_names()) > 1000, 'Expected >1000 item names from data/item_names.json'
-gitignore = open(os.path.join(ROOT, '.gitignore'), encoding='utf-8').read()
-for must_ignore in ('accounts.json', 'passwords.json', 'cookies/', 'inventory.json'):
-    assert must_ignore in gitignore, f'Missing {must_ignore} in .gitignore'
-bat_bytes = open(os.path.join(ROOT, 'start.bat'), 'rb').read()
-assert b'\r\n' in bat_bytes and bat_bytes.count(b'\n') == bat_bytes.count(b'\r\n'), 'start.bat must use CRLF'
-cmd_bytes = open(os.path.join(ROOT, 'start.command'), 'rb').read()
-assert b'\r\n' not in cmd_bytes, 'start.command must use LF'
-forbidden = [s.strip() for s in os.environ.get('RO_FORBIDDEN_STRINGS', '').split(',') if s.strip()]
-if forbidden:
-    skip_dirs = {'.git', 'cookies', '__pycache__'}
-    for dirpath, dirnames, filenames in os.walk(ROOT):
-        dirnames[:] = [d for d in dirnames if d not in skip_dirs]
-        for fn in filenames:
-            if fn in ('test_viewer.py', 'accounts.json', 'passwords.json', 'inventory.json'):
-                continue
-            p = os.path.join(dirpath, fn)
-            txt = open(p, encoding='utf-8', errors='ignore').read()
-            for bad in forbidden:
-                assert bad not in txt, f'Leak {bad} in {p}'
+            try:
+                # 1. Login guard blocks second login in same run & TimeoutExpired returns {}
+                login.reset_login_guard()
+                def fake_run(cmd, **kw):
+                    if 'timeout' in kw and kw['timeout'] == 11:
+                        raise subprocess.TimeoutExpired(cmd, kw['timeout'])
+                    class R:
+                        stdout = '{"ok": true}\n__HTTP__200'
+                        returncode = 0
+                        stderr = ''
+                    return R()
+                subprocess.run = fake_run
+                login.login('demo_acc', force=True)
+                with self.assertRaises(login.AccountFail):
+                    login.login('demo_acc', force=True)
+                self.assertEqual(login.req('demo_acc', 'GET', '/api/storage', timeout=1), {})
 
-print('ALL VIEWER CHECKS PASSED (slow-read pacing, anti-ban StopRun, login guard, zero leaks)')
+                # 2. StopRun triggers immediately on HTTP 403/429, HTML block page, or ban keywords (0 retries)
+                for bad_out in (
+                    '{"error":"forbidden"}\n__HTTP__403',
+                    '{"error":"slow down"}\n__HTTP__429',
+                    '<html><body>Just a moment... Cloudflare</body></html>\n__HTTP__200',
+                    '{"error":{"code":"LIMIT","message":"請先通過驗證碼 captcha"}}\n__HTTP__200',
+                    '{"error":{"code":"BLOCK","message":"請求過於頻繁，帳號暫時封鎖"}}\n__HTTP__200',
+                ):
+                    login.reset_login_guard()
+                    hit = []
+                    def fake_stop(cmd, **kw):
+                        hit.append(cmd)
+                        class R:
+                            stdout = bad_out
+                            returncode = 0
+                            stderr = ''
+                        return R()
+                    subprocess.run = fake_stop
+                    with self.assertRaises(login.StopRun):
+                        sync_inventory.fetch_account('demo_acc', {}, '示範', {})
+                    self.assertEqual(len(hit), 1)
 
-# 4. Live local server test (127.0.0.1, CSRF protection, password never exposed)
-import threading, urllib.request, urllib.error
-import server as srv_mod
+                # 3. Login failure raises AccountFail immediately (1 GET + 1 login, no retry)
+                login.reset_login_guard()
+                hit = []
+                def fake_bad_pw(cmd, **kw):
+                    hit.append(cmd)
+                    url = [x for x in cmd if x.startswith('http')][0]
+                    if url.endswith('/api/auth/login'):
+                        out = '{"error":{"code":"INVALID_CREDENTIALS","message":"帳號或密碼錯誤"}}\n__HTTP__401'
+                    else:
+                        out = '{"error":{"code":"UNAUTHENTICATED","message":"請先登入"}}\n__HTTP__401'
+                    class R:
+                        stdout = out
+                        returncode = 0
+                        stderr = ''
+                    return R()
+                subprocess.run = fake_bad_pw
+                with self.assertRaises(login.AccountFail) as ctx:
+                    sync_inventory.fetch_account('demo_acc', {}, '示範', {})
+                self.assertIn('帳號或密碼錯誤', str(ctx.exception))
+                self.assertEqual(len(hit), 2)
 
-with tempfile.TemporaryDirectory() as td:
-    sync_mod_orig_acc = sync_inventory.ACCOUNTS_FILE
-    sync_mod_orig_out = sync_inventory.OUT_FILE
-    auth_orig_pw = login.PASS_FILE
-    sync_inventory.ACCOUNTS_FILE = os.path.join(td, 'accounts.json')
-    sync_inventory.OUT_FILE = os.path.join(td, 'inventory.json')
-    login.PASS_FILE = os.path.join(td, 'passwords.json')
+                # 4. Multi-account sync: cookie reuse, 25-35s gap, job translation, refine/cards/equipped
+                sleeps.clear()
+                sync_inventory._LAST_REQ_TS[0] = 0.0
+                login_calls = []
+                def fake_ok(cmd, **kw):
+                    url = [x for x in cmd if x.startswith('http')][0]
+                    if '/api/auth/login' in url:
+                        login_calls.append(url)
+                        out = '{"ok": true}\n__HTTP__200'
+                    elif url.endswith('/api/storage'):
+                        out = '{"storage":{"items":[{"itemId":508,"qty":10},{"itemId":2316,"qty":1,"refine":7,"cards":[4031]},{"itemId":2316,"qty":2,"refine":0}]}}\n__HTTP__200'
+                    elif url.endswith('/api/characters'):
+                        out = '{"characters":[{"id":1,"name":"小騎","job":"lord_knight"}]}\n__HTTP__200'
+                    else:
+                        out = '{"snapshot":{"mapId":"prontera","character":{"name":"小騎","zeny":12345},"equipment":{"armor":"u1"},"inventory":[{"uid":"u1","itemId":2316,"qty":1,"refine":7,"cards":[4031]},{"uid":"u2","itemId":2316,"qty":1}]}}\n__HTTP__200'
+                    class R:
+                        stdout = out
+                        returncode = 0
+                        stderr = ''
+                    return R()
+                subprocess.run = fake_ok
+                out_accts, errs = sync_inventory.sync_accounts(
+                    ['acc1', 'acc2'],
+                    {'acc1': {}, 'acc2': {}},
+                    {'acc1': '一號', 'acc2': '二號'},
+                    {508: '黃色藥草', 2316: '鋼鐵鎧甲', 4031: '大嘴鳥卡片'},
+                    prev_file=os.path.join(td, 'none.json'),
+                )
+                self.assertEqual(errs, [])
+                self.assertEqual(len(login_calls), 0)
+                self.assertEqual([a['id'] for a in out_accts], ['acc1', 'acc2'])
+                self.assertEqual(out_accts[0]['characters'][0]['jobName'], '騎士領主')
+                armors_st = [x for x in out_accts[0]['storage'] if x['itemId'] == 2316]
+                self.assertEqual(len(armors_st), 2)
+                self.assertTrue(any(x.get('refine') == 7 and x.get('cards') == [4031] for x in armors_st))
+                armors_inv = [x for x in out_accts[0]['characters'][0]['inventory'] if x['itemId'] == 2316]
+                self.assertEqual(len(armors_inv), 2)
+                self.assertTrue(any(x.get('equipped') is True for x in armors_inv))
+                acc_gaps = [s for s in sleeps if 25.0 <= s <= 35.0]
+                self.assertEqual(len(acc_gaps), 1)
 
-    httpd = srv_mod.create_server(0)
-    port = httpd.server_address[1]
-    t = threading.Thread(target=httpd.serve_forever, daemon=True)
-    t.start()
-    base = f'http://127.0.0.1:{port}'
-    try:
-        html = urllib.request.urlopen(base + '/').read().decode('utf-8')
-        assert '__RO_LOCAL_SERVER__=true' in html
-        d = json.loads(urllib.request.urlopen(base + '/api/data').read().decode('utf-8'))
-        assert len(d['accounts']) == 3
-        req_bad = urllib.request.Request(
-            base + '/api/accounts',
-            data=json.dumps({'id': 'a1', 'password': 'secret'}).encode('utf-8'),
-            headers={'Content-Type': 'application/json'},
-            method='POST',
-        )
-        try:
-            urllib.request.urlopen(req_bad)
-            raise AssertionError('Expected 403 without CSRF token')
-        except urllib.error.HTTPError as e:
-            assert e.code == 403
-        req_ok = urllib.request.Request(
-            base + '/api/accounts',
-            data=json.dumps({'id': 'a1', 'label': '測試主帳', 'password': 'TOP_SECRET_PW'}).encode('utf-8'),
-            headers={'Content-Type': 'application/json', 'X-CSRF-Token': srv_mod.CSRF_TOKEN},
-            method='POST',
-        )
-        res = json.loads(urllib.request.urlopen(req_ok).read().decode('utf-8'))
-        assert len(res['accounts']) == 1 and res['accounts'][0]['hasPassword'] is True
-        assert 'TOP_SECRET_PW' not in json.dumps(res)
-        # POST /api/sync/stop requires CSRF and returns 200 with valid token
-        req_stop_bad = urllib.request.Request(base + '/api/sync/stop', data=b'{}', method='POST')
-        try:
-            urllib.request.urlopen(req_stop_bad)
-            raise AssertionError('Expected 403 on /api/sync/stop without CSRF')
-        except urllib.error.HTTPError as e:
-            assert e.code == 403
-        req_stop_ok = urllib.request.Request(
-            base + '/api/sync/stop', data=b'{}',
-            headers={'X-CSRF-Token': srv_mod.CSRF_TOKEN}, method='POST',
-        )
-        st_stop = json.loads(urllib.request.urlopen(req_stop_ok).read().decode('utf-8'))
-        assert st_stop.get('running') is False
-    finally:
-        httpd.shutdown()
-        httpd.server_close()
-        sync_inventory.ACCOUNTS_FILE = sync_mod_orig_acc
-        sync_inventory.OUT_FILE = sync_mod_orig_out
-        login.PASS_FILE = auth_orig_pw
+                # 5. Stop event cancels sync cleanly
+                cancel_ev = threading.Event()
+                cancel_ev.set()
+                with self.assertRaises(sync_inventory.SyncCancelled):
+                    sync_inventory.sync_accounts(['acc1'], {'acc1': {}}, {'acc1': '一號'}, {}, stop_event=cancel_ev)
+            finally:
+                subprocess.run = orig_run
+                time.sleep = orig_sleep
+                login.PASS_FILE = orig_pw
+                login.COOKIE_DIR = orig_ck
 
-print('LIVE SERVER + CSRF + PASSWORD ISOLATION CHECKS PASSED')
+    def test_repo_hygiene_and_line_endings(self):
+        self.assertTrue(os.path.isfile(os.path.join(ROOT, 'LICENSE')))
+        self.assertTrue(os.path.isfile(os.path.join(ROOT, 'data', 'item_names.json')))
+        self.assertTrue(os.path.isfile(os.path.join(ROOT, 'extras', 'ro-idle-exporter.user.js')))
+        self.assertGreater(len(sync_inventory.load_item_names()), 1000)
+
+        with open(os.path.join(ROOT, '.gitignore'), encoding='utf-8') as f:
+            gitignore = f.read()
+        for must_ignore in ('accounts.json', 'passwords.json', 'cookies/', 'inventory.json'):
+            self.assertIn(must_ignore, gitignore)
+
+        with open(os.path.join(ROOT, 'start.bat'), 'rb') as f:
+            bat_bytes = f.read()
+        self.assertIn(b'\r\n', bat_bytes)
+        self.assertEqual(bat_bytes.count(b'\n'), bat_bytes.count(b'\r\n'))
+
+        with open(os.path.join(ROOT, 'start.command'), 'rb') as f:
+            cmd_bytes = f.read()
+        self.assertNotIn(b'\r\n', cmd_bytes)
+
+        forbidden = [s.strip() for s in os.environ.get('RO_FORBIDDEN_STRINGS', '').split(',') if s.strip()]
+        if forbidden:
+            skip_dirs = {'.git', 'cookies', '__pycache__'}
+            for dirpath, dirnames, filenames in os.walk(ROOT):
+                dirnames[:] = [d for d in dirnames if d not in skip_dirs]
+                for fn in filenames:
+                    if fn in ('test_viewer.py', 'accounts.json', 'passwords.json', 'inventory.json'):
+                        continue
+                    p = os.path.join(dirpath, fn)
+                    with open(p, encoding='utf-8', errors='ignore') as f:
+                        txt = f.read()
+                    for bad in forbidden:
+                        self.assertNotIn(bad, txt, f'Leak {bad} in {p}')
+
+
+class TestLiveLocalServer(unittest.TestCase):
+    def test_host_csrf_cookie_cleanup_and_password_isolation(self):
+        with tempfile.TemporaryDirectory() as td:
+            orig_acc = sync_inventory.ACCOUNTS_FILE
+            orig_out = sync_inventory.OUT_FILE
+            orig_pw = login.PASS_FILE
+            orig_ck = login.COOKIE_DIR
+            sync_inventory.ACCOUNTS_FILE = os.path.join(td, 'accounts.json')
+            sync_inventory.OUT_FILE = os.path.join(td, 'inventory.json')
+            login.PASS_FILE = os.path.join(td, 'passwords.json')
+            login.COOKIE_DIR = os.path.join(td, 'cookies')
+
+            httpd = srv_mod.create_server(0)
+            port = httpd.server_address[1]
+            t = threading.Thread(target=httpd.serve_forever, daemon=True)
+            t.start()
+            base = f'http://127.0.0.1:{port}'
+            try:
+                # 1. DNS rebinding guard: evil Host header must be rejected on GET & POST
+                req_rebind_get = urllib.request.Request(base + '/', headers={'Host': 'evil.example'})
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(req_rebind_get)
+                self.assertEqual(ctx.exception.code, 403)
+
+                req_rebind_post = urllib.request.Request(
+                    base + '/api/sync/stop', data=b'{}', method='POST',
+                    headers={'Host': 'evil.example', 'X-CSRF-Token': srv_mod.CSRF_TOKEN},
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(req_rebind_post)
+                self.assertEqual(ctx.exception.code, 403)
+
+                # 2. Normal localhost GET works
+                html = urllib.request.urlopen(base + '/').read().decode('utf-8')
+                self.assertIn('__RO_LOCAL_SERVER__=true', html)
+                d = json.loads(urllib.request.urlopen(base + '/api/data').read().decode('utf-8'))
+                self.assertEqual(len(d['accounts']), 3)
+
+                # 3. POST without CSRF or with cross-site Origin must return 403
+                req_bad = urllib.request.Request(
+                    base + '/api/accounts',
+                    data=json.dumps({'id': 'a1', 'password': 'secret'}).encode('utf-8'),
+                    headers={'Content-Type': 'application/json'},
+                    method='POST',
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(req_bad)
+                self.assertEqual(ctx.exception.code, 403)
+
+                req_bad_origin = urllib.request.Request(
+                    base + '/api/sync/stop', data=b'{}', method='POST',
+                    headers={'X-CSRF-Token': srv_mod.CSRF_TOKEN, 'Origin': 'https://evil.example'},
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(req_bad_origin)
+                self.assertEqual(ctx.exception.code, 403)
+
+                # 4. Save account, never leak password, and delete account also removes cookie file
+                req_ok = urllib.request.Request(
+                    base + '/api/accounts',
+                    data=json.dumps({'id': 'a1', 'label': '測試主帳', 'password': 'TOP_SECRET_PW'}).encode('utf-8'),
+                    headers={'Content-Type': 'application/json', 'X-CSRF-Token': srv_mod.CSRF_TOKEN},
+                    method='POST',
+                )
+                res = json.loads(urllib.request.urlopen(req_ok).read().decode('utf-8'))
+                self.assertEqual(len(res['accounts']), 1)
+                self.assertTrue(res['accounts'][0]['hasPassword'])
+                self.assertNotIn('TOP_SECRET_PW', json.dumps(res))
+
+                ck_file = login._cookie_path('a1')
+                with open(ck_file, 'w', encoding='utf-8') as f:
+                    f.write('# cookie')
+                self.assertTrue(os.path.isfile(ck_file))
+
+                req_del = urllib.request.Request(
+                    base + '/api/accounts',
+                    data=json.dumps({'action': 'delete', 'id': 'a1'}).encode('utf-8'),
+                    headers={'Content-Type': 'application/json', 'X-CSRF-Token': srv_mod.CSRF_TOKEN},
+                    method='POST',
+                )
+                res_del = json.loads(urllib.request.urlopen(req_del).read().decode('utf-8'))
+                self.assertEqual(res_del['accounts'], [])
+                self.assertFalse(os.path.isfile(ck_file))
+
+                # 5. POST /api/sync/stop with valid CSRF returns 200
+                req_stop_ok = urllib.request.Request(
+                    base + '/api/sync/stop', data=b'{}',
+                    headers={'X-CSRF-Token': srv_mod.CSRF_TOKEN}, method='POST',
+                )
+                st_stop = json.loads(urllib.request.urlopen(req_stop_ok).read().decode('utf-8'))
+                self.assertIs(st_stop.get('running'), False)
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+                sync_inventory.ACCOUNTS_FILE = orig_acc
+                sync_inventory.OUT_FILE = orig_out
+                login.PASS_FILE = orig_pw
+                login.COOKIE_DIR = orig_ck
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

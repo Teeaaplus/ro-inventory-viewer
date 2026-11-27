@@ -37,3 +37,17 @@ ro-inventory-viewer/
 ```
 
 > 個人帳號設定檔（`accounts.json`、`passwords.json`）、登入狀態（`cookies/`）與同步結果（`inventory.json`）皆自動儲存在專案根目錄並已列入 `.gitignore`，絕不上傳至 Git。
+
+## 安全與使用提醒
+
+- **本機密碼儲存**：`passwords.json` 與 `cookies/` 在 macOS／Linux 會設為 `0600`（僅目前使用者可讀），但 **Windows 檔案系統不支援 POSIX `chmod 0600`**，密碼以明文存在本機磁碟，請勿在公用電腦使用自動同步（公用電腦請改用免密碼的「瀏覽器書籤匯出」）。
+- **DNS Rebinding 與 CSRF 防護**：本機伺服器僅監聽 `127.0.0.1`，所有請求都會檢查 `Host` 標頭，寫入／同步 `POST` 皆須驗證隨機 `X-CSRF-Token` 與 `Origin`；移除帳號時也會同步刪除對應的本機 cookie 檔。
+- **服務條款提醒**：自動登入與資料抓取是否符合 `ro-idle.app` 的使用規範，請自行確認並審慎評估風險。
+
+## 執行測試
+
+```bash
+python tests/test_viewer.py
+# 或使用標準 unittest：
+python -m unittest discover -s tests -v
+```
