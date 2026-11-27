@@ -8,9 +8,9 @@
 2. **Windows 雙擊 `start.bat`**（macOS 雙擊 `start.command`），會自動在本機 `127.0.0.1` 啟動並打開瀏覽器（預設先顯示 3 帳號／14 角色示範資料）。
 3. 點右上角 **「⚙️ 帳號設定」** 填入自己的遊戲帳號與密碼 → 點 **「🔄 立即同步」** 即可全自動抓取並更新畫面。
 
-## 替代方式（免裝 Python：瀏覽器書籤匯出）
+## 替代方式（免裝 Python／免存密碼：油猴腳本匯出）
 
-直接雙擊 `dashboard.html` → 點 **「📌 安裝匯出書籤」** 拖曳到書籤列 → 到已登入的 `https://ro-idle.app/` 點一下即可匯出 JSON（免給密碼），再回到 `dashboard.html` 載入檢視（支援多檔合併）。
+在瀏覽器安裝 Tampermonkey 後匯入 `extras/ro-idle-exporter.user.js` → 到已登入的 `https://ro-idle.app/` 點右下角「📦 匯出庫存」下載 JSON（免給密碼），再直接雙擊 `dashboard.html` 點「載入庫存檔（可多選）」檢視。
 
 ## 檔案結構
 
@@ -40,7 +40,7 @@ ro-inventory-viewer/
 
 ## 安全與使用提醒
 
-- **本機密碼儲存**：`passwords.json` 與 `cookies/` 在 macOS／Linux 會設為 `0600`（僅目前使用者可讀），但 **Windows 檔案系統不支援 POSIX `chmod 0600`**，密碼以明文存在本機磁碟，請勿在公用電腦使用自動同步（公用電腦請改用免密碼的「瀏覽器書籤匯出」）。
+- **本機密碼儲存**：`passwords.json` 與 `cookies/` 在 macOS／Linux 會設為 `0600`（僅目前使用者可讀），但 **Windows 檔案系統不支援 POSIX `chmod 0600`**，密碼以明文存在本機磁碟，請勿在公用電腦使用自動同步（公用電腦請改用免密碼的 `extras/ro-idle-exporter.user.js` 匯出）。
 - **DNS Rebinding 與 CSRF 防護**：本機伺服器僅監聽 `127.0.0.1`，所有請求都會檢查 `Host` 標頭，寫入／同步 `POST` 皆須驗證隨機 `X-CSRF-Token` 與 `Origin`；移除帳號時也會同步刪除對應的本機 cookie 檔。
 - **服務條款提醒**：自動登入與資料抓取是否符合 `ro-idle.app` 的使用規範，請自行確認並審慎評估風險。
 

@@ -7,6 +7,7 @@
     <link rel="icon" href="data:," />
     <title>RO 庫存儀表板</title>
     <style>
+      [hidden] { display: none !important; }
       button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) { min-height: 2.25rem; }
 
       :root {
@@ -128,17 +129,6 @@
       .acct-saved-item .tag { font-size: 12px; color: var(--ink-soft); }
       .acct-saved-item button { margin-left: auto; padding: 4px 10px; min-height: 1.9rem; font-size: 13px; }
       @media (max-width: 820px) { .acct-form { grid-template-columns: 1fr; } }
-      .bm-panel { margin-top: 10px; border-top: 1px dashed var(--line); padding-top: 12px; font-size: 14px; }
-      .bm-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 8px 0; }
-      .bm-drag {
-        display: inline-flex; align-items: center; gap: 6px;
-        padding: 7px 14px; border-radius: 8px;
-        background: var(--accent); color: var(--accent-ink);
-        text-decoration: none; font-weight: 700; cursor: grab;
-        border: 1px dashed rgba(255,255,255,.55);
-      }
-      .bm-drag:hover { filter: brightness(1.08); }
-      .bm-steps { margin: 6px 0 0; padding-left: 20px; color: var(--ink-soft); font-size: 13.5px; }
       .color-panel { margin-top: 10px; border-top: 1px dashed var(--line); padding-top: 12px; display: flex; flex-direction: column; gap: 12px; }
       .theme-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
       .theme-group-label { font-size: 13px; color: var(--ink-soft); font-weight: 600; min-width: 68px; }
@@ -266,9 +256,7 @@
             <button id="acctMgrBtn" aria-expanded="false" aria-controls="acctMgrPanel" hidden>⚙️ 帳號設定</button>
             <button class="btn-accent" id="syncNowBtn" hidden>🔄 立即同步</button>
             <button id="syncStopBtn" hidden>⏹ 停止同步</button>
-            <button id="bmBtn" aria-expanded="false" aria-controls="bmPanel">📌 安裝匯出書籤</button>
-            <button id="demoBtn">載入範例</button>
-            <button id="colorBtn" aria-expanded="false" aria-controls="colorPanel">🎨 主題配色</button>
+            <button id="colorBtn" aria-expanded="false" aria-controls="colorPanel">🎨 主題配色 <span class="chev" aria-hidden="true">▾</span></button>
             <button class="btn-accent" id="loadBtn">載入庫存檔（可多選）</button>
           </div>
         </div>
@@ -284,20 +272,6 @@
           </div>
           <div class="acct-saved-list" id="acctSavedList"></div>
           <p class="color-note">帳號與密碼只儲存在你電腦資料夾內（accounts.json／passwords.json），絕不會上傳到任何外部伺服器。</p>
-        </div>
-
-        <div class="bm-panel" id="bmPanel" hidden>
-          <div class="bm-row">
-            <span>把這顆按鈕拖到瀏覽器書籤列：</span>
-            <a class="bm-drag" id="bmLink" href="javascript:(async()=%3E%7Bif(!/ro-idle%5C.app$/i.test(location.hostname))%7Balert('%E8%AB%8B%E5%85%88%E5%88%87%E5%88%B0%E5%B7%B2%E7%99%BB%E5%85%A5%E7%9A%84%20https://ro-idle.app/%20%E9%A0%81%E9%9D%A2%E5%86%8D%E9%BB%9E%E9%80%99%E5%80%8B%E6%9B%B8%E7%B1%A4%EF%BC%81');return;%7Dif(window.__roInvExporting)%7Breturn;%7Dconst%20label=prompt('%E8%AB%8B%E8%BC%B8%E5%85%A5%E9%80%99%E5%80%8B%E5%B8%B3%E8%99%9F%E7%9A%84%E9%A1%AF%E7%A4%BA%E5%90%8D%E7%A8%B1%EF%BC%88%E7%94%A8%E6%96%BC%E5%84%80%E8%A1%A8%E6%9D%BF%E5%8D%80%E5%88%86%EF%BC%89%EF%BC%9A','%E6%88%91%E7%9A%84%E5%B8%B3%E8%99%9F');if(label===null)return;const%20acctName=label.trim()%7C%7C'%E6%88%91%E7%9A%84%E5%B8%B3%E8%99%9F';const%20acctId=acctName.replace(/%5B%5E%5Cw%5Cu4e00-%5Cu9fff-%5D/g,'_')%7C%7C'account';window.__roInvExporting=true;const%20box=document.createElement('div');Object.assign(box.style,%7Bposition:'fixed',right:'16px',bottom:'16px',zIndex:999999,padding:'12px%2016px',borderRadius:'10px',background:'%232c251e',color:'%23f0e7da',border:'1px%20solid%20%23d97e4a',fontSize:'14px',fontFamily:'sans-serif',boxShadow:'0%204px%2016px%20rgba(0,0,0,.35)'%7D);document.body.appendChild(box);const%20say=t=%3E%7Bbox.textContent=t;%7D;const%20sleep=()=%3Enew%20Promise(r=%3EsetTimeout(r,2200+Math.floor(Math.random()*1200)));const%20JM=%7Bnovice:'%E5%88%9D%E5%BF%83%E8%80%85',super_novice:'%E8%B6%85%E7%B4%9A%E5%88%9D%E5%BF%83%E8%80%85',high_novice:'%E8%BD%89%E7%94%9F%E5%88%9D%E5%BF%83%E8%80%85',swordman:'%E5%8A%8D%E5%A3%AB',swordsman:'%E5%8A%8D%E5%A3%AB',knight:'%E9%A8%8E%E5%A3%AB',crusader:'%E5%8D%81%E5%AD%97%E8%BB%8D',lord_knight:'%E9%A8%8E%E5%A3%AB%E9%A0%98%E4%B8%BB',paladin:'%E8%81%96%E6%AE%BF%E5%8D%81%E5%AD%97%E8%BB%8D',mage:'%E9%AD%94%E6%B3%95%E5%B8%AB',wizard:'%E5%B7%AB%E5%B8%AB',sage:'%E8%B3%A2%E8%80%85',high_wizard:'%E8%B6%85%E9%AD%94%E5%B0%8E%E5%B8%AB',professor:'%E6%99%BA%E8%80%85',scholar:'%E6%99%BA%E8%80%85',archer:'%E5%BC%93%E7%AE%AD%E6%89%8B',hunter:'%E7%8D%B5%E4%BA%BA',bard:'%E8%A9%A9%E4%BA%BA',dancer:'%E8%88%9E%E5%AD%83',sniper:'%E7%A5%9E%E5%B0%84%E6%89%8B',clown:'%E6%90%9E%E7%AC%91%E8%97%9D%E4%BA%BA',gypsy:'%E5%86%B7%E8%B1%94%E8%88%9E%E5%A7%AC',acolyte:'%E6%9C%8D%E4%BA%8B',priest:'%E7%A5%AD%E5%8F%B8',monk:'%E6%AD%A6%E5%83%A7',high_priest:'%E7%A5%9E%E5%AE%98',champion:'%E6%AD%A6%E5%AE%97',merchant:'%E5%95%86%E4%BA%BA',blacksmith:'%E9%90%B5%E5%8C%A0',alchemist:'%E9%8D%8A%E9%87%91%E8%A1%93%E5%B8%AB',whitesmith:'%E7%A5%9E%E5%B7%A5%E5%8C%A0',creator:'%E5%89%B5%E9%80%A0%E8%80%85',thief:'%E7%9B%9C%E8%B3%8A',assassin:'%E5%88%BA%E5%AE%A2',rogue:'%E6%B5%81%E6%B0%93',assassin_cross:'%E5%8D%81%E5%AD%97%E5%88%BA%E5%AE%A2',stalker:'%E7%A5%9E%E8%A1%8C%E7%84%A1%E8%B9%A4'%7D;const%20tj=v=%3E%7Bif(!v)return'';const%20s=String(v).trim();return%20JM%5Bs%5D%7C%7CJM%5Bs.toLowerCase()%5D%7C%7Cs;%7D;const%20get=async%20p=%3E%7Bconst%20r=await%20fetch(p,%7Bmethod:'GET',credentials:'include',headers:%7B'X-RO-Client':'1','Accept':'application/json'%7D%7D);if(r.status===403%7C%7Cr.status===429%7C%7Cr.status===451)throw%20new%20Error('HTTP%20'+r.status+'%EF%BC%88%E7%96%91%E4%BC%BC%E9%A2%A8%E6%8E%A7%E9%99%90%E5%88%B6%EF%BC%8C%E5%B7%B2%E7%AB%8B%E5%8D%B3%E5%81%9C%E6%AD%A2%EF%BC%89');if(!r.ok)throw%20new%20Error('HTTP%20'+r.status+'%20('+p+')');return%20r.json();%7D;const%20norm=(arr,eqs)=%3E%7Bconst%20es=new%20Set(eqs%7C%7C%5B%5D),m=new%20Map();for(const%20it%20of%20arr%7C%7C%5B%5D)%7Bif(!it%7C%7Ctypeof%20it!=='object')continue;const%20id=it.itemId??it.id;if(id==null)continue;const%20k=Number(id),q=Number(it.qty??it.count??it.amount??1)%7C%7C1,rf=Number(it.refine%7C%7C0)%7C%7C0,cs=Array.isArray(it.cards)?it.cards.filter(x=%3Ex!=null).map(Number).sort((a,b)=%3Ea-b):%5B%5D,eq=Boolean(it.equipped%7C%7C(it.uid!=null&&es.has(it.uid))),gk=k+'%7C'+rf+'%7C'+cs.join(',')+'%7C'+(eq?1:0);if(!m.has(gk))%7Bconst%20o=%7BitemId:k,name:it.name?String(it.name):'',count:0%7D;if(rf%3E0)o.refine=rf;if(cs.length)o.cards=cs;if(eq)o.equipped=true;m.set(gk,o);%7Dm.get(gk).count+=q;%7Dreturn%20%5B...m.values()%5D.sort((a,b)=%3Eb.count-a.count%7C%7Ca.itemId-b.itemId);%7D;try%7Bsay('%E2%8F%B3%20%E8%AE%80%E5%8F%96%E5%B8%B3%E8%99%9F%E5%85%B1%E7%94%A8%E5%80%89%E5%BA%AB%E2%80%A6');const%20st=await%20get('/api/storage');say('%E2%8F%B3%20%E8%AE%80%E5%8F%96%E8%A7%92%E8%89%B2%E6%B8%85%E5%96%AE%E2%80%A6');await%20sleep();const%20cr=await%20get('/api/characters');const%20list=Array.isArray(cr)?cr:(cr&&Array.isArray(cr.characters)?cr.characters:%5B%5D);if(!list.length)throw%20new%20Error('%E8%AE%80%E4%B8%8D%E5%88%B0%E8%A7%92%E8%89%B2%EF%BC%8C%E8%AB%8B%E7%A2%BA%E8%AA%8D%E5%B7%B2%E7%99%BB%E5%85%A5%20ro-idle.app');const%20chars=%5B%5D;for(let%20i=0;i%3Clist.length;i++)%7Bconst%20c=list%5Bi%5D,cid=c.id,cn=c.name%7C%7C('%E8%A7%92%E8%89%B2'+cid);say('%E2%8F%B3%20%E8%AE%80%E5%8F%96%E8%A7%92%E8%89%B2%20'+(i+1)+'/'+list.length+'%EF%BC%88'+cn+'%EF%BC%89%E2%80%A6');await%20sleep();const%20sr=await%20get('/api/characters/'+cid+'?deferCatchup=1');const%20b=(sr&&sr.snapshot)?sr.snapshot:(sr%7C%7C%7B%7D);const%20ci=b.character%7C%7C%7B%7D;chars.push(%7Bname:ci.name%7C%7Ccn,jobName:tj(ci.jobName%7C%7Cci.job%7C%7Cc.jobName%7C%7Cc.job%7C%7C''),map:b.mapId%7C%7Cci.mapId%7C%7C'',zeny:Number(ci.zeny??c.zeny??0)%7C%7C0,inventory:norm(b.inventory,Object.values(b.equipment%7C%7C%7B%7D))%7D);%7Dconst%20d=new%20Date(),p=n=%3EString(n).padStart(2,'0'),now=d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'%20'+p(d.getHours())+':'+p(d.getMinutes());const%20out=%7BupdatedAt:now,accounts:%5B%7Bid:acctId,name:acctName,storage:norm(st&&st.storage?st.storage.items:%5B%5D),characters:chars%7D%5D%7D;const%20blob=new%20Blob(%5BJSON.stringify(out,null,2)%5D,%7Btype:'application/json;charset=utf-8'%7D);const%20u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download='ro-inv-'+acctId+'-'+d.toISOString().slice(0,10).replace(/-/g,'')+'.json';document.body.appendChild(a);a.click();a.remove();setTimeout(()=%3EURL.revokeObjectURL(u),5000);say('%E2%9C%85%20%E5%8C%AF%E5%87%BA%E5%AE%8C%E6%88%90%EF%BC%88'+chars.length+'%20%E5%90%8D%E8%A7%92%E8%89%B2%EF%BC%8B%E5%80%89%E5%BA%AB%EF%BC%89');%7Dcatch(e)%7Bsay('%E2%9D%8C%20%E5%8C%AF%E5%87%BA%E5%A4%B1%E6%95%97%EF%BC%9A'+(e.message%7C%7Ce));alert('%E5%8C%AF%E5%87%BA%E5%A4%B1%E6%95%97%EF%BC%9A'+(e.message%7C%7Ce));%7Dfinally%7Bwindow.__roInvExporting=false;setTimeout(()=%3Ebox.remove(),5000);%7D%7D)();">📦 匯出 RO 庫存</a>
-            <button id="bmCopyBtn">複製書籤網址</button>
-          </div>
-          <ol class="bm-steps">
-            <li>將上方橘色「📦 匯出 RO 庫存」按鈕拖曳到瀏覽器書籤列（只做一次，免裝外掛與 Python）。</li>
-            <li>切到已登入的 <b>https://ro-idle.app/</b> 頁面，點一下書籤列的「📦 匯出 RO 庫存」。</li>
-            <li>書籤會自動依序讀取該帳號的<b>全部角色背包＋共用倉庫</b>（免手動切角色，每 3 秒一次低頻唯讀）並下載 JSON。</li>
-            <li>回到這裡點右上角「載入庫存檔（可多選）」，有多個帳號可一次全選自動合併。</li>
-          </ol>
         </div>
 
         <div class="color-panel" id="colorPanel" hidden>
@@ -853,31 +827,6 @@
           showMsg('載入失敗：' + err.message);
         });
         this.value = '';
-      });
-
-      document.getElementById('demoBtn').addEventListener('click', function () {
-        loadData(DEMO_DATA);
-        showMsg('已切換回內建測試資料（3 個帳號、共 14 名角色）。');
-      });
-
-      var bmBtn = document.getElementById('bmBtn');
-      var bmPanel = document.getElementById('bmPanel');
-      bmBtn.addEventListener('click', function () {
-        var open = bmPanel.hidden;
-        bmPanel.hidden = !open;
-        bmBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
-      });
-      document.getElementById('bmCopyBtn').addEventListener('click', function () {
-        var href = document.getElementById('bmLink').getAttribute('href');
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(href).then(function () {
-            showMsg('已複製書籤網址，可在瀏覽器新增書籤並貼在「網址」欄位。');
-          }).catch(function () {
-            showMsg('複製失敗，請直接拖曳橘色「📦 匯出 RO 庫存」按鈕到書籤列。');
-          });
-        } else {
-          showMsg('請直接拖曳橘色「📦 匯出 RO 庫存」按鈕到瀏覽器書籤列。');
-        }
       });
 
       var colorBtn = document.getElementById('colorBtn');
