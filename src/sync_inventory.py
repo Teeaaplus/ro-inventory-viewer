@@ -21,6 +21,7 @@ import random
 import re
 import sys
 import time
+import urllib.error
 import urllib.request
 
 SRC_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -31,10 +32,12 @@ if SRC_DIR not in sys.path:
 
 import login as auth
 
+APP_VERSION = '1.1.1'
 ACCOUNTS_FILE = os.environ.get('RO_ACCOUNTS_FILE', os.path.join(ROOT, 'accounts.json'))
 ITEM_NAMES_FILE = os.environ.get('RO_ITEM_NAMES_FILE', os.path.join(DATA_DIR, 'item_names.json'))
 ITEM_CACHE_FILE = os.environ.get('RO_ITEM_CACHE_FILE', os.path.join(ROOT, 'item_names_cache.json'))
 ITEM_CACHE_TTL_SEC = 12 * 3600
+MAX_PUBLIC_BYTES = 10 * 1024 * 1024
 OUT_FILE = os.environ.get('RO_INV_OUT', os.path.join(ROOT, 'inventory.json'))
 
 # 慢速節流參數（可用環境變數微調，預設比一般腳本更保守以降低風控風險）
@@ -175,26 +178,41 @@ def parse_pack_items(js_text):
     return out
 
 
-def update_item_names_cache(base_url=None, cache_path=None, timeout=20):
-    """從 ro-idle.app 公開資料庫頁面更新本機物品名稱快取（免登入、純靜態 GET）。"""
+def _fetch_public_text(url, timeout=20, max_bytes=MAX_PUBLIC_BYTES, stop_event=None):
+    """公開靜態資源唯讀 GET：不帶 cookie、遵守相同請求節流、遇 403/429/451 立即 StopRun、限制下載大小。"""
+    _pace_request(stop_event)
+    req = urllib.request.Request(
+        url,
+        method='GET',
+        headers={'User-Agent': f'ro-inventory-viewer/{APP_VERSION}'},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            status = getattr(resp, 'status', 200)
+            if status in (403, 429, 451):
+                raise auth.StopRun(f'公開資料庫回傳 HTTP {status}（疑似風控或頻率限制，已立即停止）')
+            blob = resp.read(max_bytes + 1)
+            if len(blob) > max_bytes:
+                raise RuntimeError(f'公開資料庫回應超過 {max_bytes // (1024 * 1024)} MB 上限，已略過')
+            return blob.decode('utf-8', errors='replace')
+    except urllib.error.HTTPError as e:
+        if e.code in (403, 429, 451):
+            raise auth.StopRun(f'公開資料庫回傳 HTTP {e.code}（疑似風控或頻率限制，已立即停止）')
+        raise
+    finally:
+        _mark_request_done()
+
+
+def update_item_names_cache(base_url=None, cache_path=None, timeout=20, stop_event=None):
+    """從 ro-idle.app 公開資料庫頁面更新本機物品名稱快取（免登入、純靜態 GET、受節流與 StopRun 保護）。"""
     base = (base_url or auth.BASE_URL).rstrip('/')
     dest = cache_path or ITEM_CACHE_FILE
-    req_db = urllib.request.Request(
-        f'{base}/info/database?type=items',
-        headers={'User-Agent': 'ro-inventory-viewer/1.0'},
-    )
-    with urllib.request.urlopen(req_db, timeout=timeout) as resp:
-        html = resp.read().decode('utf-8', errors='replace')
+    html = _fetch_public_text(f'{base}/info/database?type=items', timeout=timeout, stop_event=stop_event)
     m = re.search(r'href="(/assets/pack-[^"]+\.js)"', html)
     if not m:
         raise RuntimeError('在公開資料庫頁面找不到內容包路徑（/assets/pack-*.js）')
     pack_path = m.group(1)
-    req_pack = urllib.request.Request(
-        f'{base}{pack_path}',
-        headers={'User-Agent': 'ro-inventory-viewer/1.0'},
-    )
-    with urllib.request.urlopen(req_pack, timeout=timeout) as resp:
-        js_text = resp.read().decode('utf-8', errors='replace')
+    js_text = _fetch_public_text(f'{base}{pack_path}', timeout=timeout, stop_event=stop_event)
     parsed = parse_pack_items(js_text)
     if not parsed:
         raise RuntimeError('無法從公開內容包解析物品資料')
@@ -230,10 +248,11 @@ def _read_names_file(path):
 
 
 def load_item_names(path=None, cache_path=None):
-    """載入內建物品對照表，並以本機公開資料庫快取（item_names_cache.json）補齊最新與自訂道具。"""
+    """載入內建物品對照表（內建優先），僅以本機公開資料庫快取補齊缺少的 ID。"""
     base_map = _read_names_file(ITEM_NAMES_FILE if path is None else path)
     cache_map = _read_names_file(ITEM_CACHE_FILE if cache_path is None else cache_path)
-    base_map.update(cache_map)
+    for k, v in cache_map.items():
+        base_map.setdefault(k, v)
     return base_map
 
 
@@ -267,7 +286,7 @@ def _rehydrate_item_names(accounts_list, names_map):
                     it['name'] = names_map[iid]
 
 
-def maybe_refresh_item_names(accounts_list, cache_path=None, on_status=None, ttl_sec=ITEM_CACHE_TTL_SEC):
+def maybe_refresh_item_names(accounts_list, cache_path=None, on_status=None, ttl_sec=ITEM_CACHE_TTL_SEC, stop_event=None):
     """若同步結果含未知數字編號且快取不存在或超過 12 小時，自動從公開資料庫更新一次並補齊名稱。"""
     dest = ITEM_CACHE_FILE if cache_path is None else cache_path
     if not _has_unknown_item_names(accounts_list) or not _cache_is_stale(dest, ttl_sec=ttl_sec):
@@ -275,10 +294,12 @@ def maybe_refresh_item_names(accounts_list, cache_path=None, on_status=None, ttl
     if on_status:
         on_status('偵測到未知道具編號，正在從公開資料庫更新物品名稱表…')
     try:
-        update_item_names_cache(cache_path=dest)
+        update_item_names_cache(cache_path=dest, stop_event=stop_event)
         merged = load_item_names(cache_path=dest)
         _rehydrate_item_names(accounts_list, merged)
         return True
+    except (auth.StopRun, SyncCancelled):
+        raise
     except Exception as e:
         print(f'[sync] 自動更新公開物品資料庫略過：{e}', flush=True)
         return False
@@ -562,7 +583,7 @@ def sync_accounts(targets, accounts, labels, names_map, on_status=None, on_done=
         elif acc in prev_by_id:
             out_accounts.append(prev_by_id[acc])
 
-    maybe_refresh_item_names(out_accounts, on_status=on_status)
+    maybe_refresh_item_names(out_accounts, on_status=on_status, stop_event=stop_event)
     return out_accounts, errors
 
 

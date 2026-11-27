@@ -15,6 +15,7 @@ import secrets
 import socketserver
 import sys
 import threading
+import time
 import urllib.parse
 import webbrowser
 
@@ -32,6 +33,8 @@ CSRF_TOKEN = secrets.token_hex(16)
 
 _SYNC_LOCK = threading.Lock()
 _SYNC_STOP = threading.Event()
+ITEM_REFRESH_COOLDOWN_SEC = 60.0
+_LAST_ITEM_REFRESH_TS = 0.0
 _SYNC_STATE = {
     'running': False,
     'message': '尚未同步',
@@ -320,9 +323,19 @@ class ViewerHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, st)
             return
         if path == '/api/items/refresh':
+            global _LAST_ITEM_REFRESH_TS
+            with _SYNC_LOCK:
+                now_ts = time.time()
+                remain = ITEM_REFRESH_COOLDOWN_SEC - (now_ts - _LAST_ITEM_REFRESH_TS)
+                if remain > 0:
+                    self._send_json(429, {'error': f'請稍候 {int(remain) + 1} 秒再更新物品名稱表'})
+                    return
+                _LAST_ITEM_REFRESH_TS = now_ts
             try:
                 updated = sync_mod.update_item_names_cache()
                 self._send_json(200, {'count': len(updated), 'items': {str(k): v for k, v in updated.items()}})
+            except auth.StopRun as e:
+                self._send_json(429, {'error': str(e)})
             except Exception as e:
                 self._send_json(502, {'error': f'更新物品資料庫失敗：{e}'})
             return

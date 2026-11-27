@@ -231,11 +231,52 @@ class TestViewerCore(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             cache_p = os.path.join(td, 'cache.json')
             with open(cache_p, 'w', encoding='utf-8') as f:
-                json.dump({'items': {'1752': [2, '火箭矢'], '900001': [0, '全服廣播']}}, f, ensure_ascii=False)
+                json.dump(
+                    {'items': {'501': [7, '被污染名稱'], '1752': [2, '火箭矢'], '900001': [0, '全服廣播']}},
+                    f, ensure_ascii=False,
+                )
             merged = sync_inventory.load_item_names(cache_path=cache_p)
+            # Built-in item_names.json must take priority over remote cache
+            self.assertEqual(merged[501], '紅色藥水')
+            # Missing IDs are filled from cache
             self.assertEqual(merged[1752], '火箭矢')
             self.assertEqual(merged[900001], '全服廣播')
-            self.assertIn(501, merged)
+
+    def test_public_fetch_pacing_stoprun_and_size_cap(self):
+        orig_urlopen = sync_inventory.urllib.request.urlopen
+        orig_sleep = time.sleep
+        sleeps = []
+        time.sleep = lambda s: sleeps.append(s)
+        sync_inventory._LAST_REQ_TS[0] = time.time()
+        try:
+            # 1. HTTP 429 must trigger StopRun (and pace before request)
+            def fake_429(req, timeout=20):
+                raise urllib.error.HTTPError(req.full_url, 429, 'Too Many Requests', {}, None)
+            sync_inventory.urllib.request.urlopen = fake_429
+            with self.assertRaises(login.StopRun):
+                sync_inventory._fetch_public_text('https://ro-idle.app/info/database?type=items')
+            self.assertGreaterEqual(len(sleeps), 1)
+
+            # 2. Oversized response must be rejected cleanly
+            class BigResp:
+                status = 200
+                def read(self, n=-1):
+                    return b'x' * (n if n > 0 else 1024)
+                def __enter__(self):
+                    return self
+                def __exit__(self, *a):
+                    return False
+            sync_inventory.urllib.request.urlopen = lambda req, timeout=20: BigResp()
+            with self.assertRaises(RuntimeError):
+                sync_inventory._fetch_public_text('https://ro-idle.app/assets/pack.js', max_bytes=1024)
+        finally:
+            sync_inventory.urllib.request.urlopen = orig_urlopen
+            time.sleep = orig_sleep
+
+    def test_version_alignment(self):
+        with open(os.path.join(ROOT, 'extras', 'ro-idle-exporter.user.js'), encoding='utf-8') as f:
+            txt = f.read()
+        self.assertIn(f'@version      {sync_inventory.APP_VERSION}', txt)
 
     def test_auto_refresh_items_when_unknown_and_stale(self):
         with tempfile.TemporaryDirectory() as td:
@@ -243,7 +284,7 @@ class TestViewerCore(unittest.TestCase):
             orig_upd = sync_inventory.update_item_names_cache
             calls = []
 
-            def fake_update(base_url=None, cache_path=None, timeout=20):
+            def fake_update(base_url=None, cache_path=None, timeout=20, stop_event=None):
                 calls.append(cache_path)
                 with open(cache_path, 'w', encoding='utf-8') as f:
                     json.dump({'items': {'999999': [1, '測試新道具']}}, f, ensure_ascii=False)
@@ -272,6 +313,14 @@ class TestViewerCore(unittest.TestCase):
                 os.utime(cache_p, (old_ts, old_ts))
                 self.assertTrue(sync_inventory.maybe_refresh_item_names(unk2, cache_path=cache_p))
                 self.assertEqual(len(calls), 2)
+
+                # 5. StopRun during auto-refresh must propagate (not swallowed)
+                os.utime(cache_p, (old_ts, old_ts))
+                def fake_stop(*a, **kw):
+                    raise login.StopRun('HTTP 429')
+                sync_inventory.update_item_names_cache = fake_stop
+                with self.assertRaises(login.StopRun):
+                    sync_inventory.maybe_refresh_item_names(unk2, cache_path=cache_p)
             finally:
                 sync_inventory.update_item_names_cache = orig_upd
 
@@ -394,9 +443,32 @@ class TestLiveLocalServer(unittest.TestCase):
                 self.assertEqual(res_del['accounts'], [])
                 self.assertFalse(os.path.isfile(ck_file))
 
-                # 5. GET /api/item-names returns item map & POST /api/sync/stop with valid CSRF returns 200
+                # 5. GET /api/item-names returns item map, POST /api/items/refresh enforces cooldown, POST /api/sync/stop returns 200
                 imap = json.loads(urllib.request.urlopen(base + '/api/item-names').read().decode('utf-8'))
                 self.assertGreater(len(imap), 1000)
+
+                orig_upd_srv = sync_inventory.update_item_names_cache
+                srv_mod._LAST_ITEM_REFRESH_TS = 0.0
+                sync_inventory.update_item_names_cache = lambda: {1752: '火箭矢'}
+                try:
+                    req_ref1 = urllib.request.Request(
+                        base + '/api/items/refresh', data=b'{}',
+                        headers={'X-CSRF-Token': srv_mod.CSRF_TOKEN}, method='POST',
+                    )
+                    r_ref = json.loads(urllib.request.urlopen(req_ref1).read().decode('utf-8'))
+                    self.assertEqual(r_ref['count'], 1)
+                    # Immediate second refresh must be rejected with 429 cooldown
+                    req_ref2 = urllib.request.Request(
+                        base + '/api/items/refresh', data=b'{}',
+                        headers={'X-CSRF-Token': srv_mod.CSRF_TOKEN}, method='POST',
+                    )
+                    with self.assertRaises(urllib.error.HTTPError) as ctx:
+                        urllib.request.urlopen(req_ref2)
+                    self.assertEqual(ctx.exception.code, 429)
+                finally:
+                    sync_inventory.update_item_names_cache = orig_upd_srv
+                    srv_mod._LAST_ITEM_REFRESH_TS = 0.0
+
                 req_stop_ok = urllib.request.Request(
                     base + '/api/sync/stop', data=b'{}',
                     headers={'X-CSRF-Token': srv_mod.CSRF_TOKEN}, method='POST',
