@@ -116,25 +116,43 @@ def _run_sync_worker():
             raise ValueError('尚未設定任何帳號，請先在「帳號設定」新增帳號')
         names_map = sync_mod.load_item_names()
         targets = list(accounts.keys())
-        auth.reset_login_guard()
         with _SYNC_LOCK:
             _SYNC_STATE.update({'total': len(targets), 'done': 0, 'error': ''})
-        out_accounts = []
-        for idx, acc in enumerate(targets, 1):
+
+        def _on_status(msg):
             with _SYNC_LOCK:
-                _SYNC_STATE['message'] = f'正在同步第 {idx}/{len(targets)} 個帳號：{labels.get(acc) or acc} …'
-            out_accounts.append(sync_mod.fetch_account(acc, accounts[acc], labels.get(acc), names_map))
+                _SYNC_STATE['message'] = msg
+
+        def _on_done(n):
             with _SYNC_LOCK:
-                _SYNC_STATE['done'] = idx
+                _SYNC_STATE['done'] = n
+
+        out_accounts, partial_errors = sync_mod.sync_accounts(
+            targets, accounts, labels, names_map,
+            on_status=_on_status,
+            on_done=_on_done,
+            prev_file=sync_mod.OUT_FILE,
+        )
         now_s = datetime.datetime.now().strftime('%Y-%m-%d %H:%M')
         payload = {'updatedAt': now_s, 'accounts': out_accounts}
         sync_mod.write_atomic(sync_mod.OUT_FILE, payload)
+        done_msg = f'同步完成（{len(out_accounts)} 個帳號，更新時間 {now_s}）'
+        if partial_errors:
+            done_msg += f'；部分帳號跳過：{"；".join(partial_errors[:2])}'
         with _SYNC_LOCK:
             _SYNC_STATE.update({
                 'running': False,
-                'message': f'同步完成（{len(out_accounts)} 個帳號，更新時間 {now_s}）',
+                'message': done_msg,
                 'updatedAt': now_s,
                 'error': '',
+            })
+    except auth.StopRun as e:
+        print(f'[sync] STOP 疑似風控／限制，已立即中止：{e}', flush=True)
+        with _SYNC_LOCK:
+            _SYNC_STATE.update({
+                'running': False,
+                'error': str(e),
+                'message': f'⚠️ 偵測到疑似限制／風控，已立即全部停止（未覆蓋舊資料）：{e}',
             })
     except Exception as e:
         print(f'[sync] 同步失敗：{e}', flush=True)

@@ -2,13 +2,15 @@
 """RO 唯讀帳號登入與 API 請求介面（僅使用 Python 標準函式庫＋curl）。
 
 安全設計：
-- 密碼由 passwords.json 讀取，透過 curl --data @- 從 stdin 傳入，不出現在命令列。
-- Cookie 檔存於 cookies/ck_<帳號>，建檔即設 0600 權限。
-- 內建 login guard：每次執行每個帳號最多 POST /api/auth/login 一次，避免重複登入被鎖帳。
-- 僅提供唯讀查詢用介面，不包含任何下單或寫入遊戲的指令。
+- 嚴格唯讀防線：除 POST /api/auth/login 外，禁止任何非 GET 請求。
+- 密碼由 passwords.json 讀取，透過 curl --data @- 從 stdin 傳入，不出現在命令列或 log。
+- Cookie 檔存於 cookies/ck_<帳號>，建檔即設 0600 權限，優先沿用既有 session。
+- 內建 login guard：每次執行每個帳號最多 POST /api/auth/login 一次，失敗不重試。
+- 內建風控急停（StopRun）：遇到 HTTP 403/429/451、非 JSON 擋頁、或封鎖／驗證／頻率限制字樣立刻中止。
 """
 import json
 import os
+import re
 import subprocess
 
 BASE_URL = os.environ.get('RO_BASE_URL', 'https://ro-idle.app')
@@ -16,7 +18,27 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 PASS_FILE = os.environ.get('RO_PASS_FILE', os.path.join(ROOT, 'passwords.json'))
 COOKIE_DIR = os.environ.get('RO_COOKIE_DIR', os.path.join(ROOT, 'cookies'))
 
+STOP_RE = re.compile(
+    r'\bban(ned)?\b|block|suspend|forbidden|verif|captcha|challenge|rate.?limit|too.?many|throttl|'
+    r'restrict|locked|violation|abuse|cheat|bot.?detect|cloudflare|access denied|'
+    r'封|違規|驗證|限制|鎖|頻繁|過快|異常登入',
+    re.I,
+)
+
+_HTTP_MARKER_RE = re.compile(r'\r?\n__HTTP__(\d+)\s*$')
 _LOGIN_TRIED = set()
+
+
+class StopRun(Exception):
+    """疑似風控／封鎖／頻率限制／驗證擋頁，必須立刻停止整輪同步。"""
+
+
+class AccountFail(Exception):
+    """單一帳號失敗（例如帳密錯誤或連線異常），跳過該帳且不重試登入。"""
+
+    def __init__(self, msg, fatal=False):
+        super().__init__(msg)
+        self.fatal = fatal
 
 
 def _get_password(acc):
@@ -38,8 +60,12 @@ def _cookie_path(acc):
     return os.path.join(COOKIE_DIR, f'ck_{safe}')
 
 
-def req(acc, method, path, body=None, timeout=90):
-    """對 ro-idle.app 發送請求，自動帶入該帳號的 cookie。"""
+def req_http(acc, method, path, body=None, timeout=60):
+    """對 ro-idle.app 發送請求，回傳 (http_code, parsed_json_or_None, raw_head, curl_err)。"""
+    method = str(method).upper()
+    if method != 'GET' and path != '/api/auth/login':
+        raise PermissionError(f'read-only guard: 不允許 {method} {path}')
+
     ck = _cookie_path(acc)
     cmd = [
         'curl', '-s', '-m', str(timeout),
@@ -47,6 +73,7 @@ def req(acc, method, path, body=None, timeout=90):
         '-X', method,
         '-H', 'X-RO-Client: 1',
         '-H', 'Content-Type: application/json',
+        '-w', '\n__HTTP__%{http_code}',
         BASE_URL + path,
     ]
     data = None
@@ -65,7 +92,7 @@ def req(acc, method, path, body=None, timeout=90):
             cmd, input=data, capture_output=True, text=True,
             encoding='utf-8', errors='replace', timeout=timeout + 10
         )
-        out = proc.stdout
+        out = proc.stdout or ''
         rc = getattr(proc, 'returncode', 0)
         err = (getattr(proc, 'stderr', '') or '').strip()
     except subprocess.TimeoutExpired:
@@ -76,14 +103,93 @@ def req(acc, method, path, body=None, timeout=90):
     except Exception:
         pass
 
+    m = _HTTP_MARKER_RE.search(out)
+    code = int(m.group(1)) if m else 0
+    raw = out[:m.start()] if m else out
     try:
-        if out.strip():
-            return json.loads(out)
-        if rc != 0 and err:
-            return {'error': f'curl({rc}): {err[:200]}'}
-        return {}
+        js = json.loads(raw) if raw.strip() else None
     except Exception:
-        return {'raw': out[:300]}
+        js = None
+    curl_err = f'curl({rc}): {err[:200]}' if (rc != 0 and err and js is None) else ''
+    return code, js, raw[:200], curl_err
+
+
+def classify(code, js, raw, want=None):
+    """判讀回應狀態：回傳 ok / unauth / fail；遇到疑似風控／封鎖直接 raise StopRun。"""
+    txt = json.dumps(js, ensure_ascii=False) if js is not None else raw
+    if code in (403, 429, 451):
+        raise StopRun(f'HTTP {code}（疑似風控或頻率限制，已立即停止）{txt[:120]}')
+    if js is None:
+        if code == 0 or not raw.strip() or code >= 500:
+            return 'fail'
+        raise StopRun(f'非 JSON 回應（疑似擋頁／驗證）HTTP {code} {raw[:100]!r}')
+    if isinstance(js, dict) and want and want in js:
+        return 'ok'
+    if isinstance(js, dict) and 'error' in js:
+        e = json.dumps(js.get('error'), ensure_ascii=False)
+        if 'UNAUTH' in e.upper() or code == 401:
+            return 'unauth'
+        if STOP_RE.search(e):
+            raise StopRun(f'伺服器回傳疑似限制訊息：{e[:160]}')
+        return 'fail'
+    if code == 401:
+        return 'unauth'
+    if code == 0 or code < 300:
+        return 'ok' if want is None else 'fail'
+    return 'fail'
+
+
+def extract_error(js, raw='', curl_err=''):
+    if isinstance(js, dict):
+        err = js.get('error')
+        if isinstance(err, dict):
+            return str(err.get('message') or err.get('code') or err)
+        if err:
+            return str(err)
+        if js.get('message') and not js.get('ok'):
+            return str(js.get('message'))
+    if curl_err:
+        return curl_err
+    if raw and raw.strip():
+        return raw.strip()[:120]
+    return ''
+
+
+def req(acc, method, path, body=None, timeout=60):
+    """相容舊介面：對 ro-idle.app 發送請求並回傳解析後的 dict/list。"""
+    code, js, raw, curl_err = req_http(acc, method, path, body=body, timeout=timeout)
+    if js is not None:
+        return js
+    if curl_err:
+        return {'error': curl_err}
+    if raw.strip():
+        return {'raw': raw[:300]}
+    return {}
+
+
+def login_once(acc):
+    """單次登入（受 login guard 保護，每次執行每帳號最多 1 次；風控直接 StopRun，失敗不重試）。"""
+    if acc in _LOGIN_TRIED:
+        raise AccountFail('本輪已登入過 1 次，依規則不再重複登入', fatal=True)
+    _LOGIN_TRIED.add(acc)
+    code, js, raw, curl_err = req_http(acc, 'POST', '/api/auth/login', {
+        'username': acc,
+        'password': _get_password(acc),
+    })
+    if code in (403, 429, 451):
+        raise StopRun(f'登入回傳 HTTP {code}（疑似風控或頻率限制，已立即停止）')
+    if js is None:
+        if code == 0 or not raw.strip():
+            raise AccountFail(f'登入無回應（{curl_err or "網路逾時"}）', fatal=True)
+        raise StopRun(f'登入回傳非 JSON 頁面（疑似驗證擋頁）HTTP {code}')
+    if isinstance(js, dict) and 'error' in js:
+        e_json = json.dumps(js.get('error'), ensure_ascii=False)
+        if STOP_RE.search(e_json):
+            raise StopRun(f'登入回傳疑似限制訊息：{e_json[:160]}')
+        raise AccountFail(f'登入失敗：{extract_error(js, raw, curl_err)}', fatal=True)
+    if code >= 400:
+        raise AccountFail(f'登入失敗（HTTP {code}）', fatal=True)
+    return js
 
 
 def login(acc, force=False):
@@ -102,5 +208,5 @@ def login(acc, force=False):
 
 
 def reset_login_guard():
-    """重設本次執行的登入計數（僅供測試使用）。"""
+    """重設本次執行的登入計數（僅供測試與新的一輪同步前使用）。"""
     _LOGIN_TRIED.clear()
