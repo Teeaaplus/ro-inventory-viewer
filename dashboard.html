@@ -882,6 +882,7 @@
 
         var pollTimer = null;
         function pollSync() {
+          if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
           apiFetch('/api/sync/status').then(function (st) {
             showMsg(st.message || '同步中…');
             if (st.running) {

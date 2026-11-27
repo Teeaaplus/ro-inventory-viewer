@@ -120,6 +120,7 @@ def _run_sync_worker():
             _SYNC_STATE.update({'total': len(targets), 'done': 0, 'error': ''})
 
         def _on_status(msg):
+            print(f'[sync] {datetime.datetime.now().strftime("%H:%M:%S")} {msg}', flush=True)
             with _SYNC_LOCK:
                 _SYNC_STATE['message'] = msg
 
@@ -182,8 +183,11 @@ def _start_sync():
 
 class ViewerHandler(http.server.BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
-        # 簡潔輸出，絕不記錄任何請求 body 或密碼
-        sys.stdout.write('[server] %s\n' % (fmt % args))
+        # 簡潔輸出，絕不記錄任何請求 body 或密碼；並略過本機進度輪詢免洗版
+        msg = fmt % args
+        if '/api/sync/status' in msg:
+            return
+        sys.stdout.write('[server] %s\n' % msg)
         sys.stdout.flush()
 
     def _send_json(self, status, obj):

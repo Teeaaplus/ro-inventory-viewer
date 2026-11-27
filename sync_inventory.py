@@ -246,7 +246,8 @@ def sync_accounts(targets, accounts, labels, names_map, on_status=None, on_done=
                 msg = f'防風控節流：等待 {wait_sec:.0f} 秒後同步第 {idx}/{len(order)} 個帳號（{labels.get(acc) or acc}）…'
                 if on_status:
                     on_status(msg)
-                print(f'[sync] {msg}', flush=True)
+                else:
+                    print(f'[sync] {msg}', flush=True)
                 time.sleep(wait_sec)
 
         disp = labels.get(acc) or acc
