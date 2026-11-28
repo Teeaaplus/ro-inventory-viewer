@@ -7,6 +7,7 @@
 - /api/accounts 永不回傳密碼明文，只回傳是否已設定密碼（hasPassword）。
 - 帳號與密碼僅存於使用者本機目錄，已列於 .gitignore。
 """
+import collections
 import datetime
 import http.server
 import json
@@ -14,6 +15,7 @@ import os
 import platform
 import secrets
 import socketserver
+import subprocess
 import sys
 import threading
 import time
@@ -44,6 +46,32 @@ _SYNC_STATE = {
     'error': '',
     'updatedAt': '',
 }
+_RECENT_EVENTS = collections.deque(maxlen=8)
+_CURL_VER_CACHE = [None]
+
+
+def _record_event(msg):
+    ts = datetime.datetime.now().strftime('%H:%M:%S')
+    with _SYNC_LOCK:
+        _RECENT_EVENTS.append(f'{ts} {msg}')
+
+
+def _get_curl_version():
+    if _CURL_VER_CACHE[0] is not None:
+        return _CURL_VER_CACHE[0]
+    try:
+        r = subprocess.run(
+            ['curl', '--version'], capture_output=True, text=True,
+            encoding='utf-8', errors='replace', timeout=3,
+        )
+        first = (r.stdout or '').splitlines()[0].strip() if r.returncode == 0 and r.stdout else ''
+        ver = ' '.join(first.split()[:2]) if first else '無法取得版本'
+    except FileNotFoundError:
+        ver = '未找到 curl'
+    except Exception:
+        ver = '偵測失敗'
+    _CURL_VER_CACHE[0] = ver
+    return ver
 
 
 def _read_json(path, default):
@@ -78,20 +106,75 @@ def _get_diagnostics():
     acc_cfg = _read_json(sync_mod.ACCOUNTS_FILE, {'accounts': {}, 'labels': {}})
     accounts = acc_cfg.get('accounts') if isinstance(acc_cfg.get('accounts'), dict) else {}
     labels = acc_cfg.get('labels') if isinstance(acc_cfg.get('labels'), dict) else {}
+    pw_cfg = _read_json(auth.PASS_FILE, {})
+    if not isinstance(pw_cfg, dict):
+        pw_cfg = {}
+
     acct_ids = list(accounts.keys())
     label_vals = [v for v in labels.values() if isinstance(v, str) and v.strip()]
+    has_default_pw = bool(pw_cfg.get('_default'))
+    pw_configured = sum(1 for aid in acct_ids if bool(pw_cfg.get(aid)) or has_default_pw)
+    dpapi_cnt = 0
+    plain_cnt = 0
+    for k, v in pw_cfg.items():
+        if k == '_說明' or not isinstance(v, str) or not v:
+            continue
+        if v.startswith(auth.DPAPI_PREFIX):
+            dpapi_cnt += 1
+        else:
+            plain_cnt += 1
+
+    cookie_cnt = 0
+    if os.path.isdir(auth.COOKIE_DIR):
+        try:
+            cookie_cnt = sum(1 for fn in os.listdir(auth.COOKIE_DIR) if fn.startswith('ck_'))
+        except OSError:
+            cookie_cnt = 0
+
+    builtin_names = sync_mod._read_names_file(sync_mod.ITEM_NAMES_FILE)
+    cache_raw = _read_json(sync_mod.ITEM_CACHE_FILE, {})
+    cache_items = cache_raw.get('items') if isinstance(cache_raw, dict) and isinstance(cache_raw.get('items'), dict) else {}
+    cache_updated_at = str(cache_raw.get('updatedAt') or '') if isinstance(cache_raw, dict) else ''
+
+    inv_raw = _read_json(sync_mod.OUT_FILE, {})
+    snap_updated_at = ''
+    snap_partial_errors = []
+    if isinstance(inv_raw, dict) and not inv_raw.get('isDemo'):
+        snap_updated_at = str(inv_raw.get('updatedAt') or '')
+        for pe in (inv_raw.get('partialErrors') or [])[:3]:
+            clean_pe = sync_mod.sanitize_diagnostic_text(pe, acct_ids, label_vals)
+            if clean_pe:
+                snap_partial_errors.append(clean_pe)
+
     with _SYNC_LOCK:
         st = dict(_SYNC_STATE)
+        raw_events = list(_RECENT_EVENTS)
+    sanitized_events = [
+        sync_mod.sanitize_diagnostic_text(ev, acct_ids, label_vals)
+        for ev in raw_events
+    ]
+
     return {
         'version': sync_mod.APP_VERSION,
         'os': platform.system() or os.name,
         'osRelease': platform.release() or '',
         'python': platform.python_version(),
+        'curl': _get_curl_version(),
         'dpapiEncrypted': auth.dpapi_supported(),
         'configuredAccounts': len(accounts),
+        'passwordsConfigured': pw_configured,
+        'dpapiCount': dpapi_cnt,
+        'plainPasswordCount': plain_cnt,
+        'cookieFiles': cookie_cnt,
         'hasInventory': os.path.isfile(sync_mod.OUT_FILE),
         'hasPrevSnapshot': os.path.isfile(sync_mod.PREV_FILE),
         'hasItemCache': os.path.isfile(sync_mod.ITEM_CACHE_FILE),
+        'builtinItemNames': len(builtin_names),
+        'cachedItemNames': len(cache_items),
+        'itemCacheUpdatedAt': cache_updated_at,
+        'snapshotUpdatedAt': snap_updated_at,
+        'snapshotPartialErrors': snap_partial_errors,
+        'recentEvents': sanitized_events,
         'lastSync': {
             'running': bool(st.get('running')),
             'done': int(st.get('done') or 0),
@@ -196,6 +279,7 @@ def _run_sync_worker():
         if partial_errors:
             done_msg += f'；部分帳號跳過：{"；".join(partial_errors[:2])}'
         print(f'[sync] {datetime.datetime.now().strftime("%H:%M:%S")} {done_msg}', flush=True)
+        _record_event(done_msg)
         with _SYNC_LOCK:
             _SYNC_STATE.update({
                 'running': False,
@@ -205,6 +289,7 @@ def _run_sync_worker():
             })
     except sync_mod.SyncCancelled:
         print(f'[sync] {datetime.datetime.now().strftime("%H:%M:%S")} 使用者已手動停止同步（未覆蓋舊資料）', flush=True)
+        _record_event('手動停止同步（未覆蓋舊資料）')
         with _SYNC_LOCK:
             _SYNC_STATE.update({
                 'running': False,
@@ -213,6 +298,7 @@ def _run_sync_worker():
             })
     except auth.StopRun as e:
         print(f'[sync] STOP 疑似風控／限制，已立即中止：{e}', flush=True)
+        _record_event(f'風控急停：{e}')
         with _SYNC_LOCK:
             _SYNC_STATE.update({
                 'running': False,
@@ -221,6 +307,7 @@ def _run_sync_worker():
             })
     except Exception as e:
         print(f'[sync] 同步失敗：{e}', flush=True)
+        _record_event(f'同步失敗：{e}')
         with _SYNC_LOCK:
             _SYNC_STATE.update({
                 'running': False,

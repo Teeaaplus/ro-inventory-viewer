@@ -771,8 +771,28 @@
         openZeny: {},
         openAccts: {},
         openChars: {},
-        lastImportSummary: ''
+        lastImportSummary: '',
+        jsErrors: []
       };
+
+      (function hookClientErrors() {
+        function pushErr(msg) {
+          var clean = String(msg || '未知錯誤')
+            .replace(/file:\/\/\/[^\s)]+/g, '<local>')
+            .replace(/[A-Za-z]:\\[^\s)]+/g, '<path>')
+            .slice(0, 160);
+          state.jsErrors.push(clean);
+          if (state.jsErrors.length > 5) state.jsErrors.shift();
+        }
+        window.addEventListener('error', function (ev) {
+          var loc = ev && ev.lineno ? (' (L' + ev.lineno + ')') : '';
+          pushErr((ev && ev.message ? ev.message : 'Script error') + loc);
+        });
+        window.addEventListener('unhandledrejection', function (ev) {
+          var reason = ev && ev.reason;
+          pushErr('Promise: ' + (reason && reason.message ? reason.message : String(reason || 'rejected')));
+        });
+      })();
 
       var OVERVIEW_LIMIT = 100;
       var fmt = new Intl.NumberFormat('zh-Hant-TW');
@@ -1345,6 +1365,40 @@
       var reportCopyBtn = document.getElementById('reportCopyBtn');
       var reportCopyNote = document.getElementById('reportCopyNote');
 
+      function detectBrowserSummary() {
+        var ua = navigator.userAgent || '';
+        var m = ua.match(/Edg\/([\d.]+)/) || ua.match(/Firefox\/([\d.]+)/) || ua.match(/Chrome\/([\d.]+)/) || ua.match(/Version\/([\d.]+).*Safari/);
+        if (m) {
+          if (ua.indexOf('Edg/') !== -1) return 'Edge ' + m[1];
+          if (ua.indexOf('Firefox/') !== -1) return 'Firefox ' + m[1];
+          if (ua.indexOf('Chrome/') !== -1) return 'Chrome ' + m[1];
+          return 'Safari ' + m[1];
+        }
+        return navigator.platform || '未知瀏覽器';
+      }
+
+      function unknownNumericItemIds() {
+        var seen = {};
+        var out = [];
+        var accts = (state.data && Array.isArray(state.data.accounts)) ? state.data.accounts : [];
+        function scan(list) {
+          (list || []).forEach(function (it) {
+            if (!it || it.itemId == null) return;
+            var idStr = String(it.itemId);
+            var nm = resolveName(it);
+            if (nm === idStr && !seen[idStr]) {
+              seen[idStr] = true;
+              out.push('#' + idStr);
+            }
+          });
+        }
+        accts.forEach(function (a) {
+          scan(accountStorage(a));
+          (a.characters || []).forEach(function (ch) { scan(ch.inventory); });
+        });
+        return out;
+      }
+
       function buildDiagnosticReport(serverDiag) {
         var ver = (serverDiag && serverDiag.version) ? serverDiag.version : APP_VERSION;
         var mode = window.__RO_LOCAL_SERVER__ ? '本機伺服器（127.0.0.1）' : '純離線網頁（' + (location.protocol || 'file:') + '）';
@@ -1355,35 +1409,47 @@
           : (state.data && state.data.source === 'import'
             ? '手動匯入'
             : (carriedCnt > 0 ? '本機同步（部分沿用舊資料）' : (accts.length ? '本機同步' : '無資料')));
+        var unkIds = unknownNumericItemIds();
         var lines = [
           '[RO 庫存檢視器 診斷資訊（已去敏，不含帳密／帳號名稱／角色名／電腦路徑）]',
-          '工具版本：v' + ver,
-          '執行模式：' + mode
+          '工具版本：v' + ver + ' ｜ 模式：' + mode,
+          '瀏覽器與視窗：' + detectBrowserSummary() + '（' + window.innerWidth + 'x' + window.innerHeight + '）'
         ];
         if (serverDiag) {
-          lines.push('作業系統：' + (serverDiag.os || '未知') + (serverDiag.osRelease ? (' ' + serverDiag.osRelease) : ''));
-          lines.push('Python 版本：' + (serverDiag.python || '未知'));
-          lines.push('Windows DPAPI：' + (serverDiag.dpapiEncrypted ? '已啟用' : '未啟用（非 Windows 或不可用）'));
-          lines.push('已設定帳號數：' + (Number(serverDiag.configuredAccounts) || 0) + ' 個');
+          lines.push('執行環境：' + (serverDiag.os || '未知') + (serverDiag.osRelease ? (' ' + serverDiag.osRelease) : '') +
+            ' ｜ Python ' + (serverDiag.python || '未知') + ' ｜ ' + (serverDiag.curl || '未偵測'));
+          lines.push('帳密與憑證健檢：已設密碼 ' + (Number(serverDiag.passwordsConfigured) || 0) + '/' + (Number(serverDiag.configuredAccounts) || 0) +
+            ' 帳（DPAPI 加密 ' + (Number(serverDiag.dpapiCount) || 0) + '、明文 ' + (Number(serverDiag.plainPasswordCount) || 0) +
+            '）、Cookie 檔 ' + (Number(serverDiag.cookieFiles) || 0) + ' 個');
+          lines.push('物品對照表：內建 ' + (Number(serverDiag.builtinItemNames) || 0) + ' 筆、公開快取 ' +
+            (Number(serverDiag.cachedItemNames) || 0) + ' 筆' +
+            (serverDiag.itemCacheUpdatedAt ? ('（更新於 ' + serverDiag.itemCacheUpdatedAt + '）') : '（尚未建立快取）'));
           lines.push('本機檔案狀態：inventory=' + (serverDiag.hasInventory ? '有' : '無') +
-            ', prev=' + (serverDiag.hasPrevSnapshot ? '有' : '無') +
+            '（' + (serverDiag.snapshotUpdatedAt || '無時間') + '）, prev=' + (serverDiag.hasPrevSnapshot ? '有' : '無') +
             ', itemCache=' + (serverDiag.hasItemCache ? '有' : '無'));
-        } else {
-          lines.push('瀏覽器平台：' + (navigator.platform || '未知'));
         }
-        lines.push('資料來源：' + srcLabel);
-        lines.push('目前畫面統計：帳號 ' + accts.length + ' 個、角色 ' + allCharacters().length + ' 名、沿用舊資料 ' + carriedCnt + ' 個');
+        lines.push('目前畫面統計：' + srcLabel + ' ｜ 帳號 ' + accts.length + ' 個、角色 ' + allCharacters().length +
+          ' 名、沿用舊資料 ' + carriedCnt + ' 個');
+        lines.push('未辨識純數字編號：' + (unkIds.length
+          ? (unkIds.length + ' 個（' + unkIds.slice(0, 10).join(', ') + (unkIds.length > 10 ? '…' : '') + '）')
+          : '無'));
         if (serverDiag && serverDiag.lastSync) {
           var ls = serverDiag.lastSync;
           var syncSummary = ls.running
             ? ('同步中（' + (ls.done || 0) + '/' + (ls.total || 0) + '）')
-            : (ls.error ? ('錯誤：' + ls.error) : (ls.message || '尚未同步'));
-          lines.push('最近同步狀態：' + syncSummary);
+            : (ls.error ? ('錯誤：' + ls.error) : (ls.message || '本次啟動尚未執行同步'));
+          lines.push('本次啟動同步狀態：' + syncSummary);
+        }
+        if (serverDiag && Array.isArray(serverDiag.snapshotPartialErrors) && serverDiag.snapshotPartialErrors.length) {
+          lines.push('上次快照部分錯誤：' + serverDiag.snapshotPartialErrors.join('；'));
+        }
+        if (serverDiag && Array.isArray(serverDiag.recentEvents) && serverDiag.recentEvents.length) {
+          lines.push('最近本機事件：' + serverDiag.recentEvents.slice(-5).join(' ｜ '));
         }
         if (state.lastImportSummary) {
           lines.push('最近匯入摘要：' + state.lastImportSummary);
         }
-        lines.push('視窗尺寸：' + window.innerWidth + 'x' + window.innerHeight);
+        lines.push('前端腳本錯誤：' + (state.jsErrors.length ? state.jsErrors.join(' ； ') : '無'));
         return lines.join('\n');
       }
 

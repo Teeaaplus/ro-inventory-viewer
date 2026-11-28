@@ -850,29 +850,49 @@ class TestLiveLocalServer(unittest.TestCase):
                 st_stop = json.loads(urllib.request.urlopen(req_stop_ok).read().decode('utf-8'))
                 self.assertIs(st_stop.get('running'), False)
 
-                # 7. GET /api/diagnostics must return sanitized metadata and never leak account ID, label, password, or paths
+                # 7. GET /api/diagnostics must return rich sanitized metadata and never leak account ID, label, password, or paths
                 sync_inventory.write_atomic(sync_inventory.ACCOUNTS_FILE, {
                     'accounts': {'priv_acc': {}},
                     'labels': {'priv_acc': '秘密帳號'},
                 })
+                sync_inventory.write_atomic(login.PASS_FILE, {
+                    'priv_acc': login.protect_password('TOP_SECRET_PW'),
+                })
+                sync_inventory.write_atomic(sync_inventory.OUT_FILE, {
+                    'updatedAt': '2026-11-28 01:00',
+                    'partialErrors': ['秘密帳號：讀取 C:\\Users\\realuser\\ck 逾時'],
+                    'accounts': [],
+                })
                 orig_sync_msg = srv_mod._SYNC_STATE['message']
                 orig_sync_err = srv_mod._SYNC_STATE['error']
+                orig_events = list(srv_mod._RECENT_EVENTS)
                 with srv_mod._SYNC_LOCK:
                     srv_mod._SYNC_STATE['message'] = '秘密帳號 讀取 C:\\Users\\realuser\\app\\passwords.json 失敗'
                     srv_mod._SYNC_STATE['error'] = 'priv_acc：連線逾時'
+                    srv_mod._RECENT_EVENTS.append('19:00:00 同步失敗：priv_acc 逾時')
                 try:
                     diag = json.loads(urllib.request.urlopen(base + '/api/diagnostics').read().decode('utf-8'))
                 finally:
                     with srv_mod._SYNC_LOCK:
                         srv_mod._SYNC_STATE['message'] = orig_sync_msg
                         srv_mod._SYNC_STATE['error'] = orig_sync_err
+                        srv_mod._RECENT_EVENTS.clear()
+                        srv_mod._RECENT_EVENTS.extend(orig_events)
                 self.assertEqual(diag['version'], sync_inventory.APP_VERSION)
                 self.assertEqual(diag['configuredAccounts'], 1)
+                self.assertEqual(diag['passwordsConfigured'], 1)
+                self.assertGreater(diag['builtinItemNames'], 1000)
+                self.assertTrue(bool(diag['curl']))
+                self.assertEqual(diag['snapshotUpdatedAt'], '2026-11-28 01:00')
+                self.assertEqual(len(diag['snapshotPartialErrors']), 1)
+                self.assertGreaterEqual(len(diag['recentEvents']), 1)
                 diag_blob = json.dumps(diag, ensure_ascii=False)
                 for secret in ('priv_acc', '秘密帳號', 'realuser', 'TOP_SECRET_PW'):
                     self.assertNotIn(secret, diag_blob)
                 self.assertIn('<account>', diag['lastSync']['error'])
                 self.assertIn('<path>', diag['lastSync']['message'])
+                self.assertIn('<account>', diag['snapshotPartialErrors'][0])
+                self.assertIn('<account>', diag['recentEvents'][-1])
             finally:
                 httpd.shutdown()
                 httpd.server_close()
