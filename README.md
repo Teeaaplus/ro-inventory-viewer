@@ -78,6 +78,13 @@ ro-inventory-viewer/
 python src/sync_inventory.py --update-items
 ```
 
+## 常見問題與故障回報
+
+- **`start.bat` 打開就閃退／找不到 Python**：請安裝 Python 3，安裝畫面記得勾選 **Add Python to PATH**，再重新雙擊 `start.bat`。
+- **同步跳出 403／429 急停**：代表遊戲端回傳頻率限制或驗證擋頁，程式已自動停止且保留舊資料；請過一段時間再手動同步，或改用「方式一：免密碼瀏覽器匯出」。
+- **更換電腦或 Windows 帳號後無法解密密碼**：DPAPI 密文僅限原電腦與原 Windows 使用者可解密，請在「帳號設定」重新儲存密碼即可。
+- **如何安全回報問題**：點儀表板右上角 **「問題回報 ▾」**，會先顯示完整的去敏診斷資訊（已排除帳密、Cookie、帳號名稱／ID、角色名、物品明細與電腦路徑），確認內容無誤後再複製貼至 [GitHub Issues](https://github.com/Teeaaplus/ro-inventory-viewer/issues/new?template=bug_report.md)。請勿附上 `passwords.json`、`accounts.json` 或 `cookies/`。
+
 ## 執行測試
 
 ```bash

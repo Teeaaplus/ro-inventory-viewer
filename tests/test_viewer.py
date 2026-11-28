@@ -280,6 +280,23 @@ class TestViewerCore(unittest.TestCase):
         with open(os.path.join(ROOT, 'extras', 'ro-idle-exporter.user.js'), encoding='utf-8') as f:
             txt = f.read()
         self.assertIn(f'@version      {sync_inventory.APP_VERSION}', txt)
+        with open(os.path.join(ROOT, 'dashboard.html'), encoding='utf-8') as f:
+            html = f.read()
+        self.assertIn(f"var APP_VERSION = '{sync_inventory.APP_VERSION}';", html)
+
+    def test_diagnostic_text_redaction(self):
+        raw = (
+            '帳號 secret_acc（私密主帳）讀取 C:\\Users\\my_real_name\\Desktop\\passwords.json 失敗，'
+            '或 /Users/alice/ro/cookies/ck_secret_acc 異常，密文 dpapi:AQAAANCMnd8BFdERjHo='
+        )
+        clean = sync_inventory.sanitize_diagnostic_text(
+            raw, account_ids=['secret_acc'], labels=['私密主帳'],
+        )
+        for leaked in ('secret_acc', '私密主帳', 'my_real_name', 'alice', 'AQAAANCMnd'):
+            self.assertNotIn(leaked, clean)
+        self.assertIn('<account>', clean)
+        self.assertIn('<path>', clean)
+        self.assertIn('<redacted>', clean)
 
     def test_dpapi_password_protection_and_legacy_compat(self):
         # Legacy plaintext must always read back seamlessly
@@ -751,6 +768,30 @@ class TestLiveLocalServer(unittest.TestCase):
                 )
                 st_stop = json.loads(urllib.request.urlopen(req_stop_ok).read().decode('utf-8'))
                 self.assertIs(st_stop.get('running'), False)
+
+                # 7. GET /api/diagnostics must return sanitized metadata and never leak account ID, label, password, or paths
+                sync_inventory.write_atomic(sync_inventory.ACCOUNTS_FILE, {
+                    'accounts': {'priv_acc': {}},
+                    'labels': {'priv_acc': '秘密帳號'},
+                })
+                orig_sync_msg = srv_mod._SYNC_STATE['message']
+                orig_sync_err = srv_mod._SYNC_STATE['error']
+                with srv_mod._SYNC_LOCK:
+                    srv_mod._SYNC_STATE['message'] = '秘密帳號 讀取 C:\\Users\\realuser\\app\\passwords.json 失敗'
+                    srv_mod._SYNC_STATE['error'] = 'priv_acc：連線逾時'
+                try:
+                    diag = json.loads(urllib.request.urlopen(base + '/api/diagnostics').read().decode('utf-8'))
+                finally:
+                    with srv_mod._SYNC_LOCK:
+                        srv_mod._SYNC_STATE['message'] = orig_sync_msg
+                        srv_mod._SYNC_STATE['error'] = orig_sync_err
+                self.assertEqual(diag['version'], sync_inventory.APP_VERSION)
+                self.assertEqual(diag['configuredAccounts'], 1)
+                diag_blob = json.dumps(diag, ensure_ascii=False)
+                for secret in ('priv_acc', '秘密帳號', 'realuser', 'TOP_SECRET_PW'):
+                    self.assertNotIn(secret, diag_blob)
+                self.assertIn('<account>', diag['lastSync']['error'])
+                self.assertIn('<path>', diag['lastSync']['message'])
             finally:
                 httpd.shutdown()
                 httpd.server_close()

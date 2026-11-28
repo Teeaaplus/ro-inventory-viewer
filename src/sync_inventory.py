@@ -32,7 +32,7 @@ if SRC_DIR not in sys.path:
 
 import login as auth
 
-APP_VERSION = '1.2.2'
+APP_VERSION = '1.2.3'
 ACCOUNTS_FILE = os.environ.get('RO_ACCOUNTS_FILE', os.path.join(ROOT, 'accounts.json'))
 ITEM_NAMES_FILE = os.environ.get('RO_ITEM_NAMES_FILE', os.path.join(DATA_DIR, 'item_names.json'))
 ITEM_CACHE_FILE = os.environ.get('RO_ITEM_CACHE_FILE', os.path.join(ROOT, 'item_names_cache.json'))
@@ -948,6 +948,32 @@ def build_demo_data():
             },
         ],
     }
+
+
+_WIN_PATH_RE = re.compile(r'[A-Za-z]:\\[^\s"\'<>|]+')
+_POSIX_HOME_RE = re.compile(r'/(?:Users|home)/[^\s"\'<>|]+')
+_DPAPI_TOKEN_RE = re.compile(r'dpapi:[A-Za-z0-9+/=]+')
+
+
+def sanitize_diagnostic_text(text, account_ids=None, labels=None, max_len=240):
+    """將錯誤或狀態訊息去敏：遮罩本機路徑、DPAPI 密文、帳號 ID 與顯示名稱。"""
+    s = str(text or '').strip()
+    if not s:
+        return ''
+    s = _DPAPI_TOKEN_RE.sub('<redacted>', s)
+    s = _WIN_PATH_RE.sub('<path>', s)
+    s = _POSIX_HOME_RE.sub('<path>', s)
+    tokens = []
+    for seq in (account_ids or (), labels or ()):
+        for tok in seq:
+            t = str(tok or '').strip()
+            if len(t) >= 2:
+                tokens.append(t)
+    for tok in sorted(set(tokens), key=len, reverse=True):
+        s = s.replace(tok, '<account>')
+    if len(s) > max_len:
+        s = s[:max_len] + '…'
+    return s
 
 
 def write_atomic(path, payload):

@@ -11,6 +11,7 @@ import datetime
 import http.server
 import json
 import os
+import platform
 import secrets
 import socketserver
 import sys
@@ -71,6 +72,35 @@ def _write_json(path, obj, mode=None):
         except Exception:
             pass
     os.replace(tmp, path)
+
+
+def _get_diagnostics():
+    acc_cfg = _read_json(sync_mod.ACCOUNTS_FILE, {'accounts': {}, 'labels': {}})
+    accounts = acc_cfg.get('accounts') if isinstance(acc_cfg.get('accounts'), dict) else {}
+    labels = acc_cfg.get('labels') if isinstance(acc_cfg.get('labels'), dict) else {}
+    acct_ids = list(accounts.keys())
+    label_vals = [v for v in labels.values() if isinstance(v, str) and v.strip()]
+    with _SYNC_LOCK:
+        st = dict(_SYNC_STATE)
+    return {
+        'version': sync_mod.APP_VERSION,
+        'os': platform.system() or os.name,
+        'osRelease': platform.release() or '',
+        'python': platform.python_version(),
+        'dpapiEncrypted': auth.dpapi_supported(),
+        'configuredAccounts': len(accounts),
+        'hasInventory': os.path.isfile(sync_mod.OUT_FILE),
+        'hasPrevSnapshot': os.path.isfile(sync_mod.PREV_FILE),
+        'hasItemCache': os.path.isfile(sync_mod.ITEM_CACHE_FILE),
+        'lastSync': {
+            'running': bool(st.get('running')),
+            'done': int(st.get('done') or 0),
+            'total': int(st.get('total') or 0),
+            'updatedAt': str(st.get('updatedAt') or ''),
+            'message': sync_mod.sanitize_diagnostic_text(st.get('message'), acct_ids, label_vals),
+            'error': sync_mod.sanitize_diagnostic_text(st.get('error'), acct_ids, label_vals),
+        },
+    }
 
 
 def _get_accounts_summary():
@@ -325,6 +355,9 @@ class ViewerHandler(http.server.BaseHTTPRequestHandler):
         if path == '/api/sync/status':
             with _SYNC_LOCK:
                 self._send_json(200, dict(_SYNC_STATE))
+            return
+        if path == '/api/diagnostics':
+            self._send_json(200, _get_diagnostics())
             return
         self._send_json(404, {'error': 'not found'})
 
