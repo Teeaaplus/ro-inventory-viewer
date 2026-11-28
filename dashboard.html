@@ -741,12 +741,13 @@
 
       /* 相容新版帳號共用 storage（acct.storage）與舊版角色層級 ch.storage */
       function accountStorage(acct) {
-        if (Array.isArray(acct.storage)) return acct.storage;
+        if (Array.isArray(acct.storage) && acct.storage.length) return acct.storage;
         var out = [];
         (acct.characters || []).forEach(function (ch) {
           (ch.storage || []).forEach(function (it) { out.push(it); });
         });
-        return out;
+        if (out.length) return out;
+        return Array.isArray(acct.storage) ? acct.storage : [];
       }
 
       function allCharacters() {
@@ -900,7 +901,7 @@
         var box = document.getElementById('zenyBreakdown');
         box.textContent = '';
         if (!state.data.accounts.length) {
-          box.appendChild(el('p', 'empty-inline', '尚無資料：請先點右上角「載入 inventory.json」。'));
+          box.appendChild(el('p', 'empty-inline', '尚無資料：請先點右上角「載入庫存檔（可多選）」。'));
           return;
         }
         state.data.accounts.forEach(function (acct) {
@@ -942,7 +943,7 @@
         });
         document.getElementById('overviewCount').textContent = fmt.format(filtered.length) + ' 種';
         if (!all.length) {
-          body.appendChild(emptyState('倉庫是空的', '載入 inventory.json 後，這裡會列出全部帳號倉庫的物品合計。'));
+          body.appendChild(emptyState('倉庫是空的', '同步或載入庫存檔後，這裡會列出全部帳號倉庫的物品合計。'));
           return;
         }
         if (!filtered.length) {
@@ -1067,7 +1068,7 @@
         body.textContent = '';
         document.getElementById('charCount').textContent = fmt.format(allCharacters().length) + ' 名';
         if (!state.data.accounts.length) {
-          body.appendChild(emptyState('尚無角色', '載入 inventory.json 後，這裡會依帳號列出倉庫與各角色背包。'));
+          body.appendChild(emptyState('尚無角色', '同步或載入庫存檔後，這裡會依帳號列出倉庫與各角色背包。'));
           return;
         }
         state.data.accounts.forEach(function (acct) {
@@ -1266,7 +1267,7 @@
             });
           });
           if (crossDups.length) {
-            allWarnings.push('多檔重複帳號 ID（' + crossDups.join('、') + '），已以後者為準');
+            allWarnings.push('重複帳號 ID（' + crossDups.join('、') + '），已以後者為準');
           }
           var merged = {
             updatedAt: latestTime,
@@ -1598,6 +1599,8 @@
           diffPanel.appendChild(head);
 
           var skipped = Array.isArray(d.skippedAccounts) ? d.skippedAccounts : [];
+          var added = Array.isArray(d.addedAccounts) ? d.addedAccounts : [];
+          var removed = Array.isArray(d.removedAccounts) ? d.removedAccounts : [];
           if (skipped.length) {
             var labels = skipped.map(function (s) {
               var nm = s.name || s.id || '未知帳號';
@@ -1606,9 +1609,17 @@
             diffPanel.appendChild(el('p', 'diff-note',
               '以下帳號本次沿用舊資料，未納入變動比對：' + labels.join('、')));
           }
+          if (added.length) {
+            diffPanel.appendChild(el('p', 'diff-note',
+              '本次新增帳號（首次同步，未納入變動比對）：' + added.map(function (a) { return a.name || a.id; }).join('、')));
+          }
+          if (removed.length) {
+            diffPanel.appendChild(el('p', 'diff-note',
+              '本次未包含的舊帳號（未納入變動比對）：' + removed.map(function (a) { return a.name || a.id; }).join('、')));
+          }
 
           if (d.comparedCount === 0) {
-            diffPanel.appendChild(el('p', 'empty-inline', '本次無最新同步的帳號可供比對。'));
+            diffPanel.appendChild(el('p', 'empty-inline', '本次沒有前後皆可比對的更新帳號。'));
             return;
           }
 
@@ -1616,7 +1627,9 @@
           var lost = d.lost || [];
           if (!gained.length && !lost.length && zd === 0) {
             diffPanel.appendChild(el('p', 'empty-inline',
-              skipped.length ? '已更新帳號與上次同步相比，物品與 Zeny 沒有變動。' : '與上次同步相比，物品與 Zeny 沒有變動。'));
+              (skipped.length || added.length || removed.length)
+                ? '共同已更新帳號與上次同步相比，物品與 Zeny 沒有變動。'
+                : '與上次同步相比，物品與 Zeny 沒有變動。'));
             return;
           }
           var grid = el('div', 'diff-grid');
@@ -1789,7 +1802,15 @@
         if (location.protocol === 'http:' || location.protocol === 'https:') {
           fetch('./inventory.json', { cache: 'no-store' })
             .then(function (r) { return r.ok ? r.json() : null; })
-            .then(function (d) { if (d && Array.isArray(d.accounts)) loadData(d); })
+            .then(function (d) {
+              if (!d) return;
+              try {
+                var clean = sanitizeImportedData(d, 'inventory.json').data;
+                if (d.source) clean.source = d.source;
+                if (d.isDemo) clean.isDemo = true;
+                loadData(clean);
+              } catch (e) {}
+            })
             .catch(function () {});
         }
       }

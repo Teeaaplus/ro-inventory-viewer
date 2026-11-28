@@ -32,7 +32,7 @@ if SRC_DIR not in sys.path:
 
 import login as auth
 
-APP_VERSION = '1.2.1'
+APP_VERSION = '1.2.2'
 ACCOUNTS_FILE = os.environ.get('RO_ACCOUNTS_FILE', os.path.join(ROOT, 'accounts.json'))
 ITEM_NAMES_FILE = os.environ.get('RO_ITEM_NAMES_FILE', os.path.join(DATA_DIR, 'item_names.json'))
 ITEM_CACHE_FILE = os.environ.get('RO_ITEM_CACHE_FILE', os.path.join(ROOT, 'item_names_cache.json'))
@@ -621,16 +621,20 @@ def save_prev_snapshot(out_file=None, prev_file=None):
         return False
 
 
-def _aggregate_snapshot(data, names_map=None, exclude_ids=None):
-    """彙總整份快照的 Zeny 與各物品總數（倉庫＋全部角色背包，區分精煉與插卡）。"""
+def _aggregate_snapshot(data, names_map=None, include_ids=None, exclude_ids=None):
+    """彙總快照內指定帳號的 Zeny 與各物品總數（倉庫＋全部角色背包，區分精煉與插卡）。"""
     nmap = names_map or {}
+    keep_ids = set(include_ids) if include_ids is not None else None
     skip_ids = set(exclude_ids or ())
     total_zeny = 0
     items = {}
     for acct in (data or {}).get('accounts') or []:
         if not isinstance(acct, dict):
             continue
-        if acct.get('id') in skip_ids:
+        aid = str(acct.get('id') or '')
+        if keep_ids is not None and aid not in keep_ids:
+            continue
+        if aid in skip_ids:
             continue
         lists = [acct.get('storage') or []]
         for ch in acct.get('characters') or []:
@@ -666,31 +670,51 @@ def _aggregate_snapshot(data, names_map=None, exclude_ids=None):
 
 
 def compute_inventory_diff(prev_data, curr_data, names_map=None):
-    """比對兩份庫存快照，回傳 Zeny 與物品增減明細；自動排除本次沿用舊資料（carried）的帳號。"""
+    """比對兩份庫存快照，回傳 Zeny 與物品增減明細；僅比對前後皆存在且非 carried 的帳號。"""
     if not isinstance(prev_data, dict) or not isinstance(curr_data, dict):
         return {'available': False}
 
+    prev_accts = {}
+    for acct in prev_data.get('accounts') or []:
+        if isinstance(acct, dict) and acct.get('id'):
+            aid = str(acct['id'])
+            prev_accts[aid] = str(acct.get('name') or aid)
+
     carried_ids = {str(x) for x in (curr_data.get('carriedAccounts') or []) if x}
     skipped_accounts = []
-    compared_count = 0
+    added_accounts = []
+    curr_ids = set()
+    compare_ids = set()
+
     for acct in curr_data.get('accounts') or []:
         if not isinstance(acct, dict):
             continue
         aid = str(acct.get('id') or '')
-        if acct.get('syncStatus') == 'carried' or (aid and aid in carried_ids):
-            if aid:
-                carried_ids.add(aid)
+        if not aid:
+            continue
+        aname = str(acct.get('name') or aid)
+        curr_ids.add(aid)
+        if acct.get('syncStatus') == 'carried' or aid in carried_ids:
+            carried_ids.add(aid)
             skipped_accounts.append({
                 'id': aid,
-                'name': str(acct.get('name') or aid),
+                'name': aname,
                 'syncedAt': str(acct.get('syncedAt') or ''),
                 'error': str(acct.get('syncError') or ''),
             })
+        elif aid not in prev_accts:
+            added_accounts.append({'id': aid, 'name': aname})
         else:
-            compared_count += 1
+            compare_ids.add(aid)
 
-    prev_zeny, prev_items = _aggregate_snapshot(prev_data, names_map, exclude_ids=carried_ids)
-    curr_zeny, curr_items = _aggregate_snapshot(curr_data, names_map, exclude_ids=carried_ids)
+    removed_accounts = [
+        {'id': aid, 'name': aname}
+        for aid, aname in prev_accts.items()
+        if aid not in curr_ids
+    ]
+
+    prev_zeny, prev_items = _aggregate_snapshot(prev_data, names_map, include_ids=compare_ids)
+    curr_zeny, curr_items = _aggregate_snapshot(curr_data, names_map, include_ids=compare_ids)
     gained = []
     lost = []
     for key in set(prev_items.keys()) | set(curr_items.keys()):
@@ -726,8 +750,10 @@ def compute_inventory_diff(prev_data, curr_data, names_map=None):
         'prevZeny': prev_zeny,
         'currZeny': curr_zeny,
         'zenyDelta': curr_zeny - prev_zeny,
-        'comparedCount': compared_count,
+        'comparedCount': len(compare_ids),
         'skippedAccounts': skipped_accounts,
+        'addedAccounts': added_accounts,
+        'removedAccounts': removed_accounts,
         'gained': gained,
         'lost': lost,
     }

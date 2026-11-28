@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RO-Idle 庫存一鍵匯出器（唯讀）
 // @namespace    ro-inventory-viewer
-// @version      1.2.1
+// @version      1.2.2
 // @description  在已登入的 ro-idle.app 頁面新增「匯出庫存」按鈕，唯讀抓取角色背包與倉庫並下載成 JSON（免密碼、免裝 Python）
 // @match        https://ro-idle.app/*
 // @grant        none
@@ -67,6 +67,19 @@
     return `${safeBase}_${hashAccountId(acctName)}`;
   }
 
+  function extractEquippedUids(equipment) {
+    if (!equipment || typeof equipment !== 'object') return [];
+    const uids = [];
+    for (const v of Object.values(equipment)) {
+      if (typeof v === 'string' || typeof v === 'number') {
+        uids.push(v);
+      } else if (v && typeof v === 'object' && (typeof v.uid === 'string' || typeof v.uid === 'number')) {
+        uids.push(v.uid);
+      }
+    }
+    return uids;
+  }
+
   function normalizeItems(rawList, eqUids) {
     const eqSet = new Set((eqUids || []).filter((u) => typeof u === 'string' || typeof u === 'number'));
     const byKey = new Map();
@@ -76,9 +89,10 @@
       if (iid == null) continue;
       const numId = Number(iid);
       if (!Number.isInteger(numId) || numId <= 0) continue;
-      const rawQty = Number(it.qty ?? it.count ?? it.amount ?? 1);
-      const qty = Number.isFinite(rawQty) && rawQty >= 0 ? rawQty : 1;
-      if (qty === 0) continue;
+      const rawVal = it.qty ?? it.count ?? it.amount;
+      const rawQty = rawVal === undefined ? 1 : Number(rawVal);
+      if (!Number.isFinite(rawQty) || rawQty <= 0) continue;
+      const qty = rawQty;
       const name = it.name ? String(it.name) : '';
       const rawRef = Number(it.refine ?? 0);
       const refine = Number.isFinite(rawRef) && rawRef > 0 ? Math.floor(rawRef) : 0;
@@ -174,7 +188,7 @@
           const snapRes = await apiGet(`/api/characters/${cid}?deferCatchup=1`);
           const body = (snapRes && snapRes.snapshot) ? snapRes.snapshot : (snapRes || {});
           const chInfo = body.character || {};
-          const eqUids = Object.values(body.equipment || {});
+          const eqUids = extractEquippedUids(body.equipment);
           const chRec = {
             name: chInfo.name || cname,
             jobName: translateJob(chInfo.jobName || chInfo.job || c.jobName || c.job || ''),

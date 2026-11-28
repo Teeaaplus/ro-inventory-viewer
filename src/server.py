@@ -57,8 +57,14 @@ def _read_json(path, default):
 
 def _write_json(path, obj, mode=None):
     tmp = path + '.tmp'
-    with open(tmp, 'w', encoding='utf-8') as f:
-        json.dump(obj, f, ensure_ascii=False, indent=2)
+    text = json.dumps(obj, ensure_ascii=False, indent=2)
+    if mode is not None and os.name != 'nt':
+        fd = os.open(tmp, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, mode)
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            f.write(text)
+    else:
+        with open(tmp, 'w', encoding='utf-8') as f:
+            f.write(text)
     if mode is not None:
         try:
             os.chmod(tmp, mode)

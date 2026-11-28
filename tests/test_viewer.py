@@ -291,6 +291,10 @@ class TestViewerCore(unittest.TestCase):
             self.assertEqual(login.unprotect_password(enc), 'MySecret!密碼123')
             # Double-protect must be idempotent
             self.assertEqual(login.protect_password(enc), enc)
+            # Corrupted ciphertext must raise friendly RuntimeError, not raw binascii error
+            with self.assertRaises(RuntimeError) as ctx:
+                login.unprotect_password(login.DPAPI_PREFIX + '!!!corrupt!!!')
+            self.assertIn('密文格式損壞', str(ctx.exception))
 
     def test_inventory_diff_computation(self):
         prev = {
@@ -407,6 +411,30 @@ class TestViewerCore(unittest.TestCase):
             self.assertEqual(diff['skippedAccounts'][0]['id'], 'acc2')
             self.assertEqual(diff['skippedAccounts'][0]['syncedAt'], '2026-11-28 00:00')
 
+            # 3. Added or removed accounts must NOT cause fake gains/losses in diff
+            curr_changed_set = {
+                'updatedAt': '2026-11-28 02:00',
+                'accounts': [
+                    {
+                        'id': 'acc1', 'name': '主帳', 'syncStatus': 'fresh',
+                        'storage': [{'itemId': 508, 'name': '黃色藥草', 'count': 15}],
+                        'characters': [{'name': '小騎', 'zeny': 110000, 'inventory': []}],
+                    },
+                    {
+                        'id': 'acc3', 'name': '新帳號', 'syncStatus': 'fresh',
+                        'storage': [{'itemId': 4079, 'name': '螳螂卡片', 'count': 99}],
+                        'characters': [{'name': '新角', 'zeny': 5000000, 'inventory': []}],
+                    },
+                ],
+            }
+            diff2 = sync_inventory.compute_inventory_diff(prev_snap, curr_changed_set)
+            self.assertEqual(diff2['comparedCount'], 1)
+            self.assertEqual(diff2['zenyDelta'], 10000)
+            self.assertEqual([x['itemId'] for x in diff2['gained']], [508])
+            self.assertEqual(diff2['lost'], [])
+            self.assertEqual([a['id'] for a in diff2['addedAccounts']], ['acc3'])
+            self.assertEqual([a['id'] for a in diff2['removedAccounts']], ['acc2'])
+
     def test_dashboard_import_sanitizer_if_node_available(self):
         try:
             r = subprocess.run(['node', '--version'], capture_output=True, text=True)
@@ -450,6 +478,13 @@ class TestViewerCore(unittest.TestCase):
             "if (r1.stats.skippedItems !== 3) throw new Error('expected 3 skippedItems, got ' + r1.stats.skippedItems);\n"
             "if (r1.stats.duplicateIds.indexOf('test') === -1) throw new Error('missing duplicate id warning');\n"
             "if (r1.warnings.length < 4) throw new Error('expected warnings, got ' + JSON.stringify(r1.warnings));\n"
+            "// 3. Legacy character-level storage must still be returned by accountStorage()\n"
+            "const m2 = html.match(/function accountStorage[\\s\\S]*?function allCharacters/);\n"
+            "if (!m2) throw new Error('accountStorage not found');\n"
+            "const accountStorage = new Function(m2[0].replace(/function allCharacters$/, '') + '\\nreturn accountStorage;')();\n"
+            "const rLeg = sanitize({ accounts: [{ id: 'leg', characters: [{ name: 'c1', zeny: 0, inventory: [], storage: [{ itemId: 508, count: 7 }] }] }] }, 'leg.json');\n"
+            "const legSt = accountStorage(rLeg.data.accounts[0]);\n"
+            "if (legSt.length !== 1 || legSt[0].itemId !== 508 || legSt[0].count !== 7) throw new Error('legacy storage lost: ' + JSON.stringify(legSt));\n"
         )
         r = subprocess.run(
             ['node', '-e', harness, os.path.join(ROOT, 'dashboard.html')],
@@ -472,14 +507,22 @@ class TestViewerCore(unittest.TestCase):
             "const src = fs.readFileSync(process.argv[1], 'utf8');\n"
             "const m1 = src.match(/function hashAccountId[\\s\\S]*?function formatNow/);\n"
             "if (!m1) throw new Error('helpers not found');\n"
-            "const code = m1[0].replace(/function formatNow$/, '') + '\\nreturn { makeAccountId, normalizeItems };';\n"
-            "const { makeAccountId, normalizeItems } = new Function(code)();\n"
+            "const code = m1[0].replace(/function formatNow$/, '') + '\\nreturn { makeAccountId, extractEquippedUids, normalizeItems };';\n"
+            "const { makeAccountId, extractEquippedUids, normalizeItems } = new Function(code)();\n"
             "const idA = makeAccountId('主帳@1');\n"
             "const idB = makeAccountId('主帳#1');\n"
             "if (idA === idB) throw new Error('acctId collision: ' + idA);\n"
             "if (idA !== makeAccountId('主帳@1')) throw new Error('acctId not deterministic');\n"
-            "const items = normalizeItems([{itemId: 501, qty: 0}, {itemId: -5, qty: 2}, {itemId: 1.5, qty: 2}, {itemId: 508, qty: 3}], []);\n"
-            "if (items.length !== 1 || items[0].itemId !== 508 || items[0].count !== 3) throw new Error('bad normalize: ' + JSON.stringify(items));\n"
+            "const eq = extractEquippedUids({ armor: { uid: 'u1' }, weapon: 'u2', bad: ['x'], none: null });\n"
+            "if (eq.length !== 2 || eq.indexOf('u1') === -1 || eq.indexOf('u2') === -1) throw new Error('bad eq: ' + JSON.stringify(eq));\n"
+            "const items = normalizeItems([\n"
+            "  {itemId: 501, qty: 0}, {itemId: 502, qty: -5}, {itemId: -5, qty: 2}, {itemId: 1.5, qty: 2},\n"
+            "  {uid: 'u1', itemId: 2316, qty: 1, refine: 7}, {itemId: 508, qty: 3}\n"
+            "], eq);\n"
+            "if (items.length !== 2) throw new Error('bad normalize count: ' + JSON.stringify(items));\n"
+            "const armor = items.find((x) => x.itemId === 2316);\n"
+            "if (!armor || !armor.equipped || armor.refine !== 7) throw new Error('bad armor: ' + JSON.stringify(armor));\n"
+            "if (items.some((x) => x.itemId === 502)) throw new Error('negative qty leaked');\n"
         )
         r = subprocess.run(
             ['node', '-e', harness, os.path.join(ROOT, 'extras', 'ro-idle-exporter.user.js')],

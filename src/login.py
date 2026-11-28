@@ -55,10 +55,7 @@ def dpapi_supported():
     """在 Windows 上檢查系統原生 DPAPI（CryptProtectData）是否可用。"""
     if os.name != 'nt':
         return False
-    try:
-        return hasattr(ctypes.windll, 'crypt32') and hasattr(ctypes.windll, 'kernel32')
-    except Exception:
-        return False
+    return _CRYPT32 is not None and _KERNEL32 is not None
 
 
 if os.name == 'nt':
@@ -67,6 +64,25 @@ if os.name == 'nt':
             ('cbData', wintypes.DWORD),
             ('pbData', ctypes.POINTER(ctypes.c_char)),
         ]
+
+    try:
+        _CRYPT32 = ctypes.windll.crypt32
+        _KERNEL32 = ctypes.windll.kernel32
+        _CRYPT32.CryptProtectData.argtypes = [
+            ctypes.POINTER(_DATA_BLOB), wintypes.LPCWSTR, ctypes.POINTER(_DATA_BLOB),
+            ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(_DATA_BLOB),
+        ]
+        _CRYPT32.CryptProtectData.restype = wintypes.BOOL
+        _CRYPT32.CryptUnprotectData.argtypes = [
+            ctypes.POINTER(_DATA_BLOB), ctypes.c_void_p, ctypes.POINTER(_DATA_BLOB),
+            ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(_DATA_BLOB),
+        ]
+        _CRYPT32.CryptUnprotectData.restype = wintypes.BOOL
+        _KERNEL32.LocalFree.argtypes = [wintypes.HLOCAL]
+        _KERNEL32.LocalFree.restype = wintypes.HLOCAL
+    except Exception:
+        _CRYPT32 = None
+        _KERNEL32 = None
 
 
 def protect_password(plain_text):
@@ -79,7 +95,7 @@ def protect_password(plain_text):
     blob_in = _DATA_BLOB(len(raw), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
     blob_out = _DATA_BLOB()
     # CRYPTPROTECT_UI_FORBIDDEN = 0x1
-    ok = ctypes.windll.crypt32.CryptProtectData(
+    ok = _CRYPT32.CryptProtectData(
         ctypes.byref(blob_in), None, None, None, None, 0x1, ctypes.byref(blob_out)
     )
     if not ok:
@@ -87,7 +103,7 @@ def protect_password(plain_text):
     try:
         cipher = ctypes.string_at(blob_out.pbData, blob_out.cbData)
     finally:
-        ctypes.windll.kernel32.LocalFree(blob_out.pbData)
+        _KERNEL32.LocalFree(blob_out.pbData)
     return DPAPI_PREFIX + base64.b64encode(cipher).decode('ascii')
 
 
@@ -99,11 +115,16 @@ def unprotect_password(stored_val):
         return stored_val
     if not dpapi_supported():
         raise RuntimeError('此密碼檔為 Windows DPAPI 加密格式，無法在非 Windows 系統解密，請重新輸入密碼')
-    cipher = base64.b64decode(stored_val[len(DPAPI_PREFIX):].encode('ascii'))
+    try:
+        cipher = base64.b64decode(stored_val[len(DPAPI_PREFIX):].encode('ascii'), validate=True)
+    except Exception:
+        raise RuntimeError('本機密碼密文格式損壞，請在「帳號設定」重新儲存密碼')
+    if not cipher:
+        raise RuntimeError('本機密碼密文為空，請在「帳號設定」重新儲存密碼')
     buf = ctypes.create_string_buffer(cipher, len(cipher))
     blob_in = _DATA_BLOB(len(cipher), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
     blob_out = _DATA_BLOB()
-    ok = ctypes.windll.crypt32.CryptUnprotectData(
+    ok = _CRYPT32.CryptUnprotectData(
         ctypes.byref(blob_in), None, None, None, None, 0x1, ctypes.byref(blob_out)
     )
     if not ok:
@@ -111,7 +132,7 @@ def unprotect_password(stored_val):
     try:
         plain = ctypes.string_at(blob_out.pbData, blob_out.cbData)
     finally:
-        ctypes.windll.kernel32.LocalFree(blob_out.pbData)
+        _KERNEL32.LocalFree(blob_out.pbData)
     return plain.decode('utf-8')
 
 

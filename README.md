@@ -59,7 +59,7 @@ ro-inventory-viewer/
     └── test_viewer.py           # 單元與本機伺服器整合測試
 ```
 
-> 個人帳號設定檔（`accounts.json`、`passwords.json`）、登入狀態（`cookies/`）與同步結果（`inventory.json`）皆自動儲存在專案根目錄並已列入 `.gitignore`，絕不上傳至 Git。
+> 個人帳號設定檔（`accounts.json`、`passwords.json`）、登入狀態（`cookies/`）、同步快照（`inventory.json`、`inventory_prev.json`）與公開物品名稱快取（`item_names_cache.json`）皆自動儲存在專案根目錄並已列入 `.gitignore`，絕不上傳至 Git。
 
 ## 安全與使用提醒
 
