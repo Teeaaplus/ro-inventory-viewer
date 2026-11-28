@@ -32,7 +32,7 @@ if SRC_DIR not in sys.path:
 
 import login as auth
 
-APP_VERSION = '1.2.3'
+APP_VERSION = '1.2.4'
 ACCOUNTS_FILE = os.environ.get('RO_ACCOUNTS_FILE', os.path.join(ROOT, 'accounts.json'))
 ITEM_NAMES_FILE = os.environ.get('RO_ITEM_NAMES_FILE', os.path.join(DATA_DIR, 'item_names.json'))
 ITEM_CACHE_FILE = os.environ.get('RO_ITEM_CACHE_FILE', os.path.join(ROOT, 'item_names_cache.json'))
@@ -306,7 +306,8 @@ def maybe_refresh_item_names(accounts_list, cache_path=None, on_status=None, ttl
         return False
 
 
-def load_accounts_config(path=ACCOUNTS_FILE):
+def load_accounts_config(path=None):
+    path = ACCOUNTS_FILE if path is None else path
     if not os.path.isfile(path):
         raise FileNotFoundError(
             f'找不到帳號設定檔：{path}（請複製 data/accounts.example.json 為 accounts.json）'
@@ -515,8 +516,9 @@ def fetch_account(acc, char_map, label, names_map, on_status=None, stop_event=No
     }, sess.netfail
 
 
-def sync_accounts(targets, accounts, labels, names_map, on_status=None, on_done=None, prev_file=OUT_FILE, stop_event=None):
+def sync_accounts(targets, accounts, labels, names_map, on_status=None, on_done=None, prev_file=None, stop_event=None):
     """慢速同步多個帳號：帳間隨機等 25～35 秒、遇風控 StopRun 立刻全停、不覆蓋舊資料。"""
+    prev_file = OUT_FILE if prev_file is None else prev_file
     auth.reset_login_guard()
     order = list(targets)
     if len(order) > 1:

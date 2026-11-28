@@ -159,7 +159,10 @@ def _get_password(acc):
     pw = data.get(acc) or data.get('_default')
     if not pw:
         raise KeyError(f'passwords.json 中找不到帳號 {acc} 的密碼，且未設定 _default')
-    return unprotect_password(pw)
+    try:
+        return unprotect_password(pw)
+    except RuntimeError as e:
+        raise AccountFail(str(e), fatal=True) from e
 
 
 def _cookie_path(acc, create_dir=True):

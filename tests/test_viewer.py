@@ -2,6 +2,7 @@
 """RO Inventory Viewer 單元與本機伺服器整合測試（標準 unittest 格式）。"""
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -130,10 +131,10 @@ class TestViewerCore(unittest.TestCase):
                 ):
                     login.reset_login_guard()
                     hit = []
-                    def fake_stop(cmd, **kw):
-                        hit.append(cmd)
+                    def fake_stop(cmd, _out=bad_out, _hit=hit, **kw):
+                        _hit.append(cmd)
                         class R:
-                            stdout = bad_out
+                            stdout = _out
                             returncode = 0
                             stderr = ''
                         return R()
@@ -283,6 +284,75 @@ class TestViewerCore(unittest.TestCase):
         with open(os.path.join(ROOT, 'dashboard.html'), encoding='utf-8') as f:
             html = f.read()
         self.assertIn(f"var APP_VERSION = '{sync_inventory.APP_VERSION}';", html)
+
+    def test_dashboard_embedded_data_parity(self):
+        with open(os.path.join(ROOT, 'dashboard.html'), encoding='utf-8') as f:
+            html = f.read()
+        m_demo = re.search(r'var DEMO_DATA = (\{.*?\});', html)
+        m_items = re.search(r'var ITEM_NAMES = (\{.*?\});', html)
+        self.assertIsNotNone(m_demo)
+        self.assertIsNotNone(m_items)
+        demo_html = json.loads(m_demo.group(1))
+        items_html = json.loads(m_items.group(1))
+        with open(os.path.join(ROOT, 'data', 'sample_inventory.json'), encoding='utf-8') as f:
+            demo_disk = json.load(f)
+        with open(os.path.join(ROOT, 'data', 'item_names.json'), encoding='utf-8') as f:
+            items_disk = {str(k): v[1] for k, v in json.load(f).items()}
+        self.assertEqual(demo_html, sync_inventory.build_demo_data())
+        self.assertEqual(demo_html, demo_disk)
+        self.assertEqual(items_html, items_disk)
+
+    def test_corrupted_dpapi_skips_only_failed_account(self):
+        with tempfile.TemporaryDirectory() as td:
+            pw_file = os.path.join(td, 'pw.json')
+            with open(pw_file, 'w', encoding='utf-8') as f:
+                json.dump({'a1': login.DPAPI_PREFIX + '!!!corrupt!!!', 'a2': 'plain_ok'}, f)
+            orig_pw, orig_ck = login.PASS_FILE, login.COOKIE_DIR
+            orig_run, orig_sleep = subprocess.run, time.sleep
+            login.PASS_FILE = pw_file
+            login.COOKIE_DIR = os.path.join(td, 'cookies')
+            time.sleep = lambda s: None
+
+            def fake_run(cmd, **kw):
+                url = [x for x in cmd if x.startswith('http')][0]
+                ck_path = cmd[cmd.index('-b') + 1]
+                is_a1 = os.path.basename(ck_path).startswith('ck_a1')
+                if '/api/auth/login' in url:
+                    out = '{"ok": true}\n__HTTP__200'
+                elif url.endswith('/api/storage'):
+                    if is_a1:
+                        out = '{"error":{"code":"UNAUTHENTICATED","message":"請先登入"}}\n__HTTP__401'
+                    else:
+                        out = '{"storage":{"items":[{"itemId":508,"qty":5}]}}\n__HTTP__200'
+                elif url.endswith('/api/characters'):
+                    out = '{"characters":[{"id":1,"name":"小騎","job":"knight"}]}\n__HTTP__200'
+                else:
+                    out = '{"snapshot":{"mapId":"prontera","character":{"name":"小騎","zeny":500},"inventory":[]}}\n__HTTP__200'
+                class R:
+                    stdout = out
+                    returncode = 0
+                    stderr = ''
+                return R()
+
+            subprocess.run = fake_run
+            try:
+                out_accts, errs, carried = sync_inventory.sync_accounts(
+                    ['a1', 'a2'],
+                    {'a1': {}, 'a2': {}},
+                    {'a1': '壞密帳', 'a2': '正常帳'},
+                    {508: '黃色藥草'},
+                    prev_file=os.path.join(td, 'none.json'),
+                )
+            finally:
+                subprocess.run = orig_run
+                time.sleep = orig_sleep
+                login.PASS_FILE = orig_pw
+                login.COOKIE_DIR = orig_ck
+
+            self.assertEqual([a['id'] for a in out_accts], ['a2'])
+            self.assertEqual(len(errs), 1)
+            self.assertIn('壞密帳', errs[0])
+            self.assertEqual(carried, [])
 
     def test_diagnostic_text_redaction(self):
         raw = (
@@ -687,6 +757,15 @@ class TestLiveLocalServer(unittest.TestCase):
                     urllib.request.urlopen(req_bad_origin)
                 self.assertEqual(ctx.exception.code, 403)
 
+                # Non-ASCII CSRF token must return 403 cleanly (not raise TypeError in compare_digest)
+                req_non_ascii_csrf = urllib.request.Request(
+                    base + '/api/sync/stop', data=b'{}', method='POST',
+                    headers={'X-CSRF-Token': 'bad-token-\xe9'},
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(req_non_ascii_csrf)
+                self.assertEqual(ctx.exception.code, 403)
+
                 # 4. Save account, never leak password, and delete account also removes cookie file
                 req_ok = urllib.request.Request(
                     base + '/api/accounts',
@@ -895,7 +974,10 @@ class TestLiveLocalServer(unittest.TestCase):
                 self.assertFalse(os.path.isfile(sync_inventory.PREV_FILE))
 
                 # 2. Successful sync with partial carried account -> creates inventory_prev.json & accurate /api/diff
+                seen_targets = []
+
                 def partial_ok_sync(targets, accounts, labels, names_map, on_status=None, on_done=None, prev_file=None, stop_event=None):
+                    seen_targets.extend(targets)
                     if on_done:
                         on_done(len(targets))
                     return (
@@ -920,6 +1002,7 @@ class TestLiveLocalServer(unittest.TestCase):
                 post_json('/api/sync')
                 st_ok = wait_idle()
                 self.assertEqual(st_ok['error'], '')
+                self.assertEqual(seen_targets, ['acc1', 'acc2'])
                 self.assertTrue(os.path.isfile(sync_inventory.PREV_FILE))
 
                 diff = json.loads(urllib.request.urlopen(base + '/api/diff').read().decode('utf-8'))

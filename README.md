@@ -1,6 +1,6 @@
 # RO 庫存檢視器（ro-inventory-viewer）
 
-免裝第三方套件（純 Python 3 標準函式庫）的 `ro-idle.app` 多帳號背包與倉庫檢視工具。所有抓取皆為**純唯讀 `GET`**，帳密與庫存檔只留在本機電腦，絕不上傳任何外部伺服器。
+免裝第三方套件（純 Python 3 標準函式庫；本機同步另使用 Windows 10+／macOS 內建的 `curl`）的 `ro-idle.app` 多帳號背包與倉庫檢視工具。所有抓取皆為**純唯讀 `GET`**，帳密與庫存檔只留在本機電腦，絕不上傳任何外部伺服器。
 
 > [!IMPORTANT]
 > ## 免責聲明（Disclaimer）
@@ -63,10 +63,10 @@ ro-inventory-viewer/
 
 ## 安全與使用提醒
 
-- **本機密碼儲存**：
-  - **Windows**：`passwords.json` 內的密碼會透過 Windows 原生 **DPAPI（`CryptProtectData`）** 加密儲存，僅限同一台電腦與同一個 Windows 使用者帳號可解密（既有明文檔會在下次儲存時自動平滑升級為密文）。
-  - **macOS／Linux**：`passwords.json` 與 `cookies/` 建檔即設為 `0600`（僅目前使用者可讀）。
-  - 在公用電腦上仍建議改用免密碼的 `extras/ro-idle-exporter.user.js` 匯出模式。
+- **本機密碼與 Cookie 儲存**：
+  - **Windows**：`passwords.json` 內的密碼會透過 Windows 原生 **DPAPI（`CryptProtectData`）** 加密儲存，僅限同一台電腦與同一個 Windows 使用者帳號可解密（既有明文檔會在下次儲存時自動平滑升級為密文）。但需注意 **`cookies/ck_*` 登入憑證在 Windows 上為明文檔案**（POSIX `0600` 權限不適用 Windows）。
+  - **macOS／Linux**：`accounts.json`、`passwords.json` 與 `cookies/` 建檔即設為 `0600`（僅目前使用者可讀）。
+  - **分享資料夾提醒**：若要直接壓縮或複製整個專案資料夾給他人，請務必先移除 `accounts.json`、`passwords.json`、`cookies/`、`inventory.json` 與 `inventory_prev.json`；在公用電腦上建議改用免密碼的 `extras/ro-idle-exporter.user.js` 匯出模式。
 - **DNS Rebinding 與 CSRF 防護**：本機伺服器僅監聽 `127.0.0.1`，所有請求都會檢查 `Host` 標頭，寫入／同步 `POST` 皆須驗證隨機 `X-CSRF-Token` 與 `Origin`；移除帳號時也會同步刪除對應的本機 cookie 檔。
 - **服務條款提醒**：自動登入與資料抓取是否符合 `ro-idle.app` 的使用規範，請自行確認並審慎評估風險。
 

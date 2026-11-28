@@ -153,7 +153,7 @@ def _save_account(payload):
 
     # 在 Windows 上順手將既有的明文密碼平滑升級為 DPAPI 密文
     pw_cfg = auth.protect_password_dict(pw_cfg)
-    _write_json(sync_mod.ACCOUNTS_FILE, acc_cfg)
+    _write_json(sync_mod.ACCOUNTS_FILE, acc_cfg, mode=0o600)
     _write_json(auth.PASS_FILE, pw_cfg, mode=0o600)
     return _get_accounts_summary()
 
@@ -301,7 +301,7 @@ class ViewerHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(403, {'error': '拒絕跨站 Origin 請求'})
                 return False
         tok = self.headers.get('X-CSRF-Token', '')
-        if not secrets.compare_digest(tok, CSRF_TOKEN):
+        if not secrets.compare_digest(tok.encode('utf-8'), CSRF_TOKEN.encode('utf-8')):
             self._send_json(403, {'error': '無效的本機驗證碼，請重新整理頁面'})
             return False
         return True
@@ -402,7 +402,8 @@ class ViewerHandler(http.server.BaseHTTPRequestHandler):
 
 
 class ThreadingTCPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
-    allow_reuse_address = True
+    # Windows 上 SO_REUSEADDR 允許雙開綁定同一個埠號造成 CSRF 錯亂，故僅在非 Windows 啟用
+    allow_reuse_address = (os.name != 'nt')
     daemon_threads = True
 
 
