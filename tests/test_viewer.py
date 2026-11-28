@@ -7,7 +7,7 @@ import subprocess
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-APP_VERSION = '2.0.0'
+APP_VERSION = '2.0.1'
 
 
 class TestViewerComplianceAndCore(unittest.TestCase):
@@ -117,8 +117,12 @@ class TestViewerComplianceAndCore(unittest.TestCase):
             "const src = fs.readFileSync(process.argv[1], 'utf8');\n"
             "const m = src.match(/function hashAccountId[\\s\\S]*?function formatNow/);\n"
             "if (!m) throw new Error('exporter helpers not found');\n"
-            "const code = m[0].replace(/function formatNow$/, '') + '\\nreturn { makeAccountId, extractEquippedUids, normalizeItems };';\n"
-            "const { makeAccountId, extractEquippedUids, normalizeItems } = new Function(code)();\n"
+            "const code = m[0].replace(/function formatNow$/, '') + '\\nreturn { makeAccountId, extractEquippedUids, normalizeItems, clampPosition };';\n"
+            "const { makeAccountId, extractEquippedUids, normalizeItems, clampPosition } = new Function(code)();\n"
+            "const c1 = clampPosition(-50, 9999, 100, 40, 1280, 800);\n"
+            "if (c1.left !== 8 || c1.top !== 752) throw new Error('bad clamp: ' + JSON.stringify(c1));\n"
+            "const c2 = clampPosition(200, 150, 100, 40, 1280, 800);\n"
+            "if (c2.left !== 200 || c2.top !== 150) throw new Error('bad clamp passthrough: ' + JSON.stringify(c2));\n"
             "const idA = makeAccountId('主帳@1');\n"
             "const idB = makeAccountId('主帳#1');\n"
             "if (idA === idB) throw new Error('acctId collision: ' + idA);\n"

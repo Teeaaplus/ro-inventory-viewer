@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         RO-Idle 庫存一鍵匯出器（唯讀）
 // @namespace    ro-inventory-viewer
-// @version      2.0.0
-// @description  在已登入的 ro-idle.app 頁面新增「匯出庫存」按鈕，僅於玩家手動點擊時唯讀抓取倉庫與角色背包並下載 JSON（無自動操作、免密碼）
+// @version      2.0.1
+// @description  在已登入的 ro-idle.app 頁面新增可拖曳的「匯出庫存」懸浮按鈕，僅於玩家手動點擊時唯讀抓取倉庫與角色背包並下載 JSON（無自動操作、免密碼）
 // @author       Teeaaplus
 // @license      MIT
 // @homepageURL  https://github.com/Teeaaplus/ro-inventory-viewer
@@ -124,6 +124,15 @@
     return Array.from(byKey.values()).sort((a, b) => b.count - a.count || a.itemId - b.itemId);
   }
 
+  function clampPosition(left, top, btnW, btnH, vw, vh, margin = 8) {
+    const maxL = Math.max(margin, vw - btnW - margin);
+    const maxT = Math.max(margin, vh - btnH - margin);
+    return {
+      left: Math.min(Math.max(margin, Math.round(left)), Math.round(maxL)),
+      top: Math.min(Math.max(margin, Math.round(top)), Math.round(maxT)),
+    };
+  }
+
   function formatNow() {
     const d = new Date();
     const pad = (n) => String(n).padStart(2, '0');
@@ -142,15 +151,19 @@
     setTimeout(() => URL.revokeObjectURL(url), 5000);
   }
 
+  const POS_STORAGE_KEY = 'ro_inv_export_btn_pos_v1';
+
   function createButton() {
     if (document.getElementById('ro-inv-export-btn')) return;
     const btn = document.createElement('button');
     btn.id = 'ro-inv-export-btn';
+    btn.type = 'button';
     btn.textContent = '匯出庫存';
+    btn.title = '點擊匯出庫存；按住可拖曳移動位置';
     Object.assign(btn.style, {
       position: 'fixed',
       right: '16px',
-      bottom: '16px',
+      bottom: '56px',
       zIndex: '99999',
       padding: '10px 14px',
       borderRadius: '10px',
@@ -161,11 +174,100 @@
       fontWeight: '600',
       fontFamily: '"Noto Sans TC", "Microsoft JhengHei", sans-serif',
       boxShadow: '0 4px 12px rgba(0,0,0,0.28)',
-      cursor: 'pointer',
+      cursor: 'grab',
+      userSelect: 'none',
+      touchAction: 'none',
+    });
+
+    function applyPos(left, top) {
+      const w = btn.offsetWidth || 96;
+      const h = btn.offsetHeight || 40;
+      const clamped = clampPosition(left, top, w, h, window.innerWidth, window.innerHeight);
+      btn.style.left = `${clamped.left}px`;
+      btn.style.top = `${clamped.top}px`;
+      btn.style.right = 'auto';
+      btn.style.bottom = 'auto';
+      return clamped;
+    }
+
+    function restoreSavedPos() {
+      try {
+        const raw = window.localStorage.getItem(POS_STORAGE_KEY);
+        if (!raw) return;
+        const pos = JSON.parse(raw);
+        if (pos && Number.isFinite(pos.left) && Number.isFinite(pos.top)) {
+          applyPos(pos.left, pos.top);
+        }
+      } catch (e) {}
+    }
+
+    function savePos(pos) {
+      try {
+        window.localStorage.setItem(POS_STORAGE_KEY, JSON.stringify({ left: pos.left, top: pos.top }));
+      } catch (e) {}
+    }
+
+    let dragging = false;
+    let moved = false;
+    let suppressClick = false;
+    let startX = 0;
+    let startY = 0;
+    let origLeft = 0;
+    let origTop = 0;
+
+    btn.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      const rect = btn.getBoundingClientRect();
+      dragging = true;
+      moved = false;
+      startX = e.clientX;
+      startY = e.clientY;
+      origLeft = rect.left;
+      origTop = rect.top;
+      try { btn.setPointerCapture(e.pointerId); } catch (err) {}
+    });
+
+    btn.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      if (!moved && Math.hypot(dx, dy) > 5) {
+        moved = true;
+        btn.style.cursor = 'grabbing';
+      }
+      if (moved) {
+        applyPos(origLeft + dx, origTop + dy);
+      }
+    });
+
+    function finishDrag(e) {
+      if (!dragging) return;
+      dragging = false;
+      btn.style.cursor = 'grab';
+      try { btn.releasePointerCapture(e.pointerId); } catch (err) {}
+      if (moved) {
+        suppressClick = true;
+        const rect = btn.getBoundingClientRect();
+        savePos(applyPos(rect.left, rect.top));
+        setTimeout(() => { suppressClick = false; }, 0);
+      }
+    }
+    btn.addEventListener('pointerup', finishDrag);
+    btn.addEventListener('pointercancel', finishDrag);
+
+    window.addEventListener('resize', () => {
+      if (btn.style.left && btn.style.left !== 'auto') {
+        const rect = btn.getBoundingClientRect();
+        applyPos(rect.left, rect.top);
+      }
     });
 
     let running = false;
     btn.addEventListener('click', async () => {
+      if (suppressClick) {
+        suppressClick = false;
+        return;
+      }
       if (running) return;
       const label = window.prompt('請輸入這個帳號的顯示名稱（可任意取名，用於儀表板區分）：', '我的帳號');
       if (label === null) return;
@@ -173,7 +275,7 @@
       const acctId = makeAccountId(acctName);
 
       running = true;
-      btn.disabled = true;
+      btn.setAttribute('aria-busy', 'true');
       btn.style.opacity = '0.85';
 
       try {
@@ -239,12 +341,13 @@
         btn.textContent = '匯出庫存';
       } finally {
         running = false;
-        btn.disabled = false;
+        btn.removeAttribute('aria-busy');
         btn.style.opacity = '1';
       }
     });
 
     document.body.appendChild(btn);
+    restoreSavedPos();
   }
 
   if (document.readyState === 'loading') {
