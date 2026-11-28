@@ -760,6 +760,148 @@ class TestLiveLocalServer(unittest.TestCase):
                 login.PASS_FILE = orig_pw
                 login.COOKIE_DIR = orig_ck
 
+    def test_sync_background_lifecycle_conflict_cancel_and_diff(self):
+        with tempfile.TemporaryDirectory() as td:
+            orig_acc = sync_inventory.ACCOUNTS_FILE
+            orig_out = sync_inventory.OUT_FILE
+            orig_prev = sync_inventory.PREV_FILE
+            orig_pw = login.PASS_FILE
+            orig_ck = login.COOKIE_DIR
+            orig_sync_fn = sync_inventory.sync_accounts
+            orig_state = dict(srv_mod._SYNC_STATE)
+
+            sync_inventory.ACCOUNTS_FILE = os.path.join(td, 'accounts.json')
+            sync_inventory.OUT_FILE = os.path.join(td, 'inventory.json')
+            sync_inventory.PREV_FILE = os.path.join(td, 'inventory_prev.json')
+            login.PASS_FILE = os.path.join(td, 'passwords.json')
+            login.COOKIE_DIR = os.path.join(td, 'cookies')
+
+            sync_inventory.write_atomic(sync_inventory.ACCOUNTS_FILE, {
+                'accounts': {'acc1': {}, 'acc2': {}},
+                'labels': {'acc1': '主帳', 'acc2': '分身'},
+            })
+            # Seed an initial snapshot on disk
+            sync_inventory.write_atomic(sync_inventory.OUT_FILE, {
+                'updatedAt': '2026-11-28 10:00',
+                'source': 'sync',
+                'accounts': [
+                    {
+                        'id': 'acc1', 'name': '主帳', 'syncStatus': 'fresh', 'syncedAt': '2026-11-28 10:00',
+                        'storage': [{'itemId': 508, 'name': '黃色藥草', 'count': 10}],
+                        'characters': [{'name': '小騎', 'zeny': 100000, 'inventory': []}],
+                    },
+                    {
+                        'id': 'acc2', 'name': '分身', 'syncStatus': 'fresh', 'syncedAt': '2026-11-28 10:00',
+                        'storage': [{'itemId': 909, 'name': '傑勒比結晶', 'count': 50}],
+                        'characters': [{'name': '小法', 'zeny': 200000, 'inventory': []}],
+                    },
+                ],
+            })
+
+            httpd = srv_mod.create_server(0)
+            port = httpd.server_address[1]
+            t = threading.Thread(target=httpd.serve_forever, daemon=True)
+            t.start()
+            base = f'http://127.0.0.1:{port}'
+
+            def post_json(path):
+                req = urllib.request.Request(
+                    base + path, data=b'{}',
+                    headers={'X-CSRF-Token': srv_mod.CSRF_TOKEN}, method='POST',
+                )
+                return json.loads(urllib.request.urlopen(req).read().decode('utf-8'))
+
+            def wait_idle(timeout=5.0):
+                end = time.time() + timeout
+                while time.time() < end:
+                    st = json.loads(urllib.request.urlopen(base + '/api/sync/status').read().decode('utf-8'))
+                    if not st.get('running'):
+                        return st
+                    time.sleep(0.03)
+                self.fail('sync worker did not finish in time')
+
+            try:
+                # 1. Start sync, verify 409 on duplicate start, then cancel via /api/sync/stop without overwriting disk
+                started_ev = threading.Event()
+
+                def blocking_sync(targets, accounts, labels, names_map, on_status=None, on_done=None, prev_file=None, stop_event=None):
+                    started_ev.set()
+                    if stop_event is not None and stop_event.wait(3.0):
+                        raise sync_inventory.SyncCancelled('使用者已手動停止同步')
+                    return [], [], []
+
+                sync_inventory.sync_accounts = blocking_sync
+                st1 = post_json('/api/sync')
+                self.assertTrue(st1['running'])
+                self.assertTrue(started_ev.wait(2.0))
+
+                # Concurrent /api/sync must return 409 Conflict
+                req_dup = urllib.request.Request(
+                    base + '/api/sync', data=b'{}',
+                    headers={'X-CSRF-Token': srv_mod.CSRF_TOKEN}, method='POST',
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(req_dup)
+                self.assertEqual(ctx.exception.code, 409)
+
+                # Stop active sync cleanly
+                post_json('/api/sync/stop')
+                st_done = wait_idle()
+                self.assertEqual(st_done['error'], 'cancelled')
+                with open(sync_inventory.OUT_FILE, encoding='utf-8') as f:
+                    after_cancel = json.load(f)
+                self.assertEqual(after_cancel['updatedAt'], '2026-11-28 10:00')
+                self.assertFalse(os.path.isfile(sync_inventory.PREV_FILE))
+
+                # 2. Successful sync with partial carried account -> creates inventory_prev.json & accurate /api/diff
+                def partial_ok_sync(targets, accounts, labels, names_map, on_status=None, on_done=None, prev_file=None, stop_event=None):
+                    if on_done:
+                        on_done(len(targets))
+                    return (
+                        [
+                            {
+                                'id': 'acc1', 'name': '主帳', 'syncStatus': 'fresh', 'syncedAt': '2026-11-28 11:00',
+                                'storage': [{'itemId': 508, 'name': '黃色藥草', 'count': 30}],
+                                'characters': [{'name': '小騎', 'zeny': 175000, 'inventory': []}],
+                            },
+                            {
+                                'id': 'acc2', 'name': '分身', 'syncStatus': 'carried', 'syncedAt': '2026-11-28 10:00',
+                                'syncError': '連線逾時',
+                                'storage': [{'itemId': 909, 'name': '傑勒比結晶', 'count': 50}],
+                                'characters': [{'name': '小法', 'zeny': 200000, 'inventory': []}],
+                            },
+                        ],
+                        ['分身：連線逾時'],
+                        ['acc2'],
+                    )
+
+                sync_inventory.sync_accounts = partial_ok_sync
+                post_json('/api/sync')
+                st_ok = wait_idle()
+                self.assertEqual(st_ok['error'], '')
+                self.assertTrue(os.path.isfile(sync_inventory.PREV_FILE))
+
+                diff = json.loads(urllib.request.urlopen(base + '/api/diff').read().decode('utf-8'))
+                self.assertTrue(diff['available'])
+                self.assertEqual(diff['comparedCount'], 1)
+                self.assertEqual(diff['zenyDelta'], 75000)
+                self.assertEqual(diff['gained'][0]['delta'], 20)
+                self.assertEqual(len(diff['skippedAccounts']), 1)
+                self.assertEqual(diff['skippedAccounts'][0]['id'], 'acc2')
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+                sync_inventory.sync_accounts = orig_sync_fn
+                with srv_mod._SYNC_LOCK:
+                    srv_mod._SYNC_STATE.clear()
+                    srv_mod._SYNC_STATE.update(orig_state)
+                srv_mod._SYNC_STOP.clear()
+                sync_inventory.ACCOUNTS_FILE = orig_acc
+                sync_inventory.OUT_FILE = orig_out
+                sync_inventory.PREV_FILE = orig_prev
+                login.PASS_FILE = orig_pw
+                login.COOKIE_DIR = orig_ck
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
