@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RO-Idle 庫存一鍵匯出器（唯讀）
 // @namespace    ro-inventory-viewer
-// @version      2.0.1
+// @version      2.0.2
 // @description  在已登入的 ro-idle.app 頁面新增可拖曳的「匯出庫存」懸浮按鈕，僅於玩家手動點擊時唯讀抓取倉庫與角色背包並下載 JSON（無自動操作、免密碼）
 // @author       Teeaaplus
 // @license      MIT
@@ -133,6 +133,102 @@
     };
   }
 
+  function extractJsArray(text, key) {
+    const re = new RegExp(`(?:^|[,{])\\s*${key}\\s*:\\s*\\[`);
+    const m = re.exec(text);
+    if (!m) return '';
+    const start = m.index + m[0].length - 1;
+    let depth = 0;
+    let inStr = null;
+    let esc = false;
+    for (let i = start; i < text.length; i++) {
+      const ch = text[i];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (ch === '\\') esc = true;
+        else if (ch === inStr) inStr = null;
+      } else {
+        if (ch === '"' || ch === "'" || ch === '`') inStr = ch;
+        else if (ch === '[') depth++;
+        else if (ch === ']') {
+          depth--;
+          if (depth === 0) return text.slice(start, i + 1);
+        }
+      }
+    }
+    return '';
+  }
+
+  function parsePackItems(jsText) {
+    const out = {};
+    for (const secKey of ['items', 'equipment']) {
+      const arrText = extractJsArray(jsText, secKey);
+      if (!arrText) continue;
+      let depth = 0;
+      let inStr = null;
+      let esc = false;
+      let objStart = -1;
+      for (let i = 0; i < arrText.length; i++) {
+        const ch = arrText[i];
+        if (inStr) {
+          if (esc) esc = false;
+          else if (ch === '\\') esc = true;
+          else if (ch === inStr) inStr = null;
+        } else {
+          if (ch === '"' || ch === "'" || ch === '`') inStr = ch;
+          else if (ch === '{') {
+            if (depth === 0) objStart = i;
+            depth++;
+          } else if (ch === '}') {
+            depth--;
+            if (depth === 0 && objStart >= 0) {
+              const obj = arrText.slice(objStart, i + 1);
+              const mid = /(?:^|[,{])\s*id\s*:\s*(\d+)\b/.exec(obj);
+              const mname = /(?:^|[,{])\s*name\s*:\s*(`[^`]*`|"[^"]*"|'[^']*')/.exec(obj);
+              const mslots = /(?:^|[,{])\s*slots\s*:\s*(\d+)\b/.exec(obj);
+              if (mid && mname) {
+                const iid = String(Number(mid[1]));
+                let nm = mname[1].slice(1, -1);
+                const sl = mslots ? Number(mslots[1]) : 0;
+                if (sl > 0 && !nm.endsWith(']')) nm = `${nm}[${sl}]`;
+                out[iid] = nm;
+              }
+              objStart = -1;
+            }
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  function applyItemNames(items, namesMap) {
+    if (!namesMap || typeof namesMap !== 'object') return;
+    for (const it of items || []) {
+      if (!it || it.itemId == null) continue;
+      const k = String(it.itemId);
+      if ((!it.name || String(it.name) === k) && namesMap[k]) {
+        it.name = namesMap[k];
+      }
+    }
+  }
+
+  function collectUsedCardNames(stItems, characters, namesMap) {
+    const out = {};
+    if (!namesMap || typeof namesMap !== 'object') return out;
+    const lists = [stItems || [], ...(characters || []).map((c) => c.inventory || [])];
+    for (const list of lists) {
+      for (const it of list) {
+        if (!it || !Array.isArray(it.cards)) continue;
+        for (const cid of it.cards) {
+          const k = String(cid);
+          if (namesMap[k]) out[k] = namesMap[k];
+        }
+      }
+    }
+    return out;
+  }
+
   function formatNow() {
     const d = new Date();
     const pad = (n) => String(n).padStart(2, '0');
@@ -152,6 +248,67 @@
   }
 
   const POS_STORAGE_KEY = 'ro_inv_export_btn_pos_v1';
+  const ITEM_NAMES_CACHE_KEY = 'ro_inv_item_names_cache_v1';
+  const ITEM_NAMES_TTL_MS = 24 * 3600 * 1000;
+  const MAX_PACK_CHARS = 10 * 1024 * 1024;
+
+  function findLoadedPackPath() {
+    try {
+      const nodes = document.querySelectorAll('link[href*="/assets/pack-"], script[src*="/assets/pack-"]');
+      for (const n of nodes) {
+        const u = n.getAttribute('href') || n.getAttribute('src') || '';
+        const m = u.match(/(\/assets\/pack-[^"'?#]+\.js)/);
+        if (m) return m[1];
+      }
+      if (window.performance && typeof window.performance.getEntriesByType === 'function') {
+        for (const ent of window.performance.getEntriesByType('resource')) {
+          const m = String(ent.name || '').match(/(\/assets\/pack-[^"'?#]+\.js)/);
+          if (m) return m[1];
+        }
+      }
+    } catch (e) {}
+    return '';
+  }
+
+  async function fetchStaticText(path) {
+    const res = await fetch(path, { method: 'GET', credentials: 'omit' });
+    if (res.status === 403 || res.status === 429 || res.status === 451) {
+      throw new Error(`HTTP ${res.status}（疑似風控或頻率限制，已立即停止）`);
+    }
+    if (!res.ok) throw new Error(`HTTP ${res.status} (${path})`);
+    const txt = await res.text();
+    if (txt.length > MAX_PACK_CHARS) throw new Error('靜態內容包過大，已略過');
+    return txt;
+  }
+
+  async function loadPublicItemNames() {
+    try {
+      const raw = window.localStorage.getItem(ITEM_NAMES_CACHE_KEY);
+      if (raw) {
+        const cached = JSON.parse(raw);
+        if (cached && cached.items && typeof cached.items === 'object' &&
+            Number.isFinite(cached.ts) && (Date.now() - cached.ts) < ITEM_NAMES_TTL_MS) {
+          return cached.items;
+        }
+      }
+    } catch (e) {}
+
+    let packPath = findLoadedPackPath();
+    if (!packPath) {
+      const html = await fetchStaticText('/info/database?type=items');
+      const m = html.match(/href="(\/assets\/pack-[^"]+\.js)"/);
+      if (!m) return {};
+      packPath = m[1];
+    }
+    const jsText = await fetchStaticText(packPath);
+    const parsed = parsePackItems(jsText);
+    if (Object.keys(parsed).length > 0) {
+      try {
+        window.localStorage.setItem(ITEM_NAMES_CACHE_KEY, JSON.stringify({ ts: Date.now(), items: parsed }));
+      } catch (e) {}
+    }
+    return parsed;
+  }
 
   function createButton() {
     if (document.getElementById('ro-inv-export-btn')) return;
@@ -316,6 +473,16 @@
           characters.push(chRec);
         }
 
+        let namesMap = {};
+        try {
+          namesMap = await loadPublicItemNames();
+        } catch (nameErr) {
+          if (nameErr && /HTTP (403|429|451)/.test(String(nameErr.message || ''))) throw nameErr;
+        }
+        applyItemNames(stItems, namesMap);
+        for (const ch of characters) applyItemNames(ch.inventory, namesMap);
+        const cardNames = collectUsedCardNames(stItems, characters, namesMap);
+
         const nowStr = formatNow();
         const payload = {
           updatedAt: nowStr,
@@ -331,6 +498,7 @@
             },
           ],
         };
+        if (Object.keys(cardNames).length > 0) payload.itemNames = cardNames;
 
         const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
         downloadJson(`ro-inv-${acctId}-${stamp}.json`, payload);
