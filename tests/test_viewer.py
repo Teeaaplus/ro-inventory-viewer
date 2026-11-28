@@ -323,10 +323,139 @@ class TestViewerCore(unittest.TestCase):
         diff = sync_inventory.compute_inventory_diff(prev, curr)
         self.assertTrue(diff['available'])
         self.assertEqual(diff['zenyDelta'], 150000)
+        self.assertEqual(diff['comparedCount'], 1)
+        self.assertEqual(diff['skippedAccounts'], [])
         gained_ids = {x['itemId']: x['delta'] for x in diff['gained']}
         lost_ids = {x['itemId']: x['delta'] for x in diff['lost']}
         self.assertEqual(gained_ids, {526: 25, 4079: 2})
         self.assertEqual(lost_ids, {508: -20})
+
+    def test_carried_accounts_status_and_diff_exclusion(self):
+        # 1. Partial sync failure must mark failed account as carried with syncedAt & syncError
+        with tempfile.TemporaryDirectory() as td:
+            prev_p = os.path.join(td, 'prev.json')
+            sync_inventory.write_atomic(prev_p, {
+                'updatedAt': '2026-11-28 00:00',
+                'accounts': [
+                    {
+                        'id': 'acc1', 'name': '主帳',
+                        'storage': [{'itemId': 508, 'name': '黃色藥草', 'count': 10}],
+                        'characters': [{'name': '小騎', 'zeny': 100000, 'inventory': []}],
+                    },
+                    {
+                        'id': 'acc2', 'name': '分身',
+                        'storage': [{'itemId': 909, 'name': '傑勒比結晶', 'count': 500}],
+                        'characters': [{'name': '小法', 'zeny': 800000, 'inventory': []}],
+                    },
+                ],
+            })
+            orig_fetch = sync_inventory.fetch_account
+            orig_sleep = time.sleep
+            time.sleep = lambda s: None
+
+            def fake_fetch(acc, char_map, label, names_map, on_status=None, stop_event=None):
+                if acc == 'acc2':
+                    raise login.AccountFail('連線逾時')
+                return {
+                    'id': acc,
+                    'name': label or acc,
+                    'syncStatus': 'fresh',
+                    'syncedAt': '2026-11-28 01:00',
+                    'storage': [{'itemId': 508, 'name': '黃色藥草', 'count': 25}],
+                    'characters': [{'name': '小騎', 'zeny': 160000, 'inventory': []}],
+                }, 0
+
+            sync_inventory.fetch_account = fake_fetch
+            try:
+                out_accts, errs, carried_ids = sync_inventory.sync_accounts(
+                    ['acc1', 'acc2'],
+                    {'acc1': {}, 'acc2': {}},
+                    {'acc1': '主帳', 'acc2': '分身'},
+                    {508: '黃色藥草', 909: '傑勒比結晶'},
+                    prev_file=prev_p,
+                )
+            finally:
+                sync_inventory.fetch_account = orig_fetch
+                time.sleep = orig_sleep
+
+            self.assertEqual(carried_ids, ['acc2'])
+            self.assertEqual(len(errs), 1)
+            by_id = {a['id']: a for a in out_accts}
+            self.assertEqual(by_id['acc1']['syncStatus'], 'fresh')
+            self.assertEqual(by_id['acc2']['syncStatus'], 'carried')
+            self.assertEqual(by_id['acc2']['syncedAt'], '2026-11-28 00:00')
+            self.assertIn('連線逾時', by_id['acc2']['syncError'])
+
+            # 2. Diff must exclude carried account (acc2) from both prev and curr so totals/items are accurate
+            with open(prev_p, encoding='utf-8') as f:
+                prev_snap = json.load(f)
+            curr_snap = {
+                'updatedAt': '2026-11-28 01:00',
+                'carriedAccounts': carried_ids,
+                'accounts': out_accts,
+            }
+            diff = sync_inventory.compute_inventory_diff(prev_snap, curr_snap)
+            self.assertTrue(diff['available'])
+            self.assertEqual(diff['comparedCount'], 1)
+            self.assertEqual(diff['zenyDelta'], 60000)
+            self.assertEqual(diff['prevZeny'], 100000)
+            self.assertEqual(diff['currZeny'], 160000)
+            self.assertEqual([x['itemId'] for x in diff['gained']], [508])
+            self.assertEqual(diff['gained'][0]['delta'], 15)
+            self.assertEqual(diff['lost'], [])
+            self.assertEqual(len(diff['skippedAccounts']), 1)
+            self.assertEqual(diff['skippedAccounts'][0]['id'], 'acc2')
+            self.assertEqual(diff['skippedAccounts'][0]['syncedAt'], '2026-11-28 00:00')
+
+    def test_dashboard_import_sanitizer_if_node_available(self):
+        try:
+            r = subprocess.run(['node', '--version'], capture_output=True, text=True)
+            if r.returncode != 0:
+                self.skipTest('node not available')
+        except FileNotFoundError:
+            self.skipTest('node not available')
+        harness = (
+            "const fs = require('fs');\n"
+            "const html = fs.readFileSync(process.argv[1], 'utf8');\n"
+            "const m = html.match(/function sanitizeImportedData[\\s\\S]*?function hydrateData/);\n"
+            "if (!m) throw new Error('sanitizeImportedData not found');\n"
+            "const code = m[0].replace(/function hydrateData$/, '') + '\\nreturn sanitizeImportedData;';\n"
+            "const sanitize = new Function(code)();\n"
+            "// 1. Invalid top-level must throw\n"
+            "for (const bad of [null, {}, [], { accounts: 'nope' }, { accounts: [{ id: '   ' }] }]) {\n"
+            "  let threw = false;\n"
+            "  try { sanitize(bad, 'bad.json'); } catch (e) { threw = true; }\n"
+            "  if (!threw) throw new Error('should have thrown for ' + JSON.stringify(bad));\n"
+            "}\n"
+            "// 2. Malformed fields repaired tolerantly without crashing\n"
+            "const r1 = sanitize({\n"
+            "  updatedAt: '2026-11-28 11:00',\n"
+            "  accounts: [\n"
+            "    { id: 'test', storage: 'invalid', characters: null },\n"
+            "    { id: 'test', name: '覆蓋', storage: [\n"
+            "      { itemId: 508, count: 5, cards: [4031, -1, 'bad'], refine: '7' },\n"
+            "      { itemId: -2, count: 3 },\n"
+            "      { itemId: 1.5, count: 2 },\n"
+            "      { itemId: 501, count: -9 },\n"
+            "      { itemId: 502, count: 0 }\n"
+            "    ], characters: [{ name: '小騎', zeny: -100, inventory: 'oops' }] }\n"
+            "  ]\n"
+            "}, 'mix.json');\n"
+            "if (r1.data.accounts.length !== 2) throw new Error('expected 2 accounts');\n"
+            "if (!Array.isArray(r1.data.accounts[0].storage) || !Array.isArray(r1.data.accounts[0].characters)) throw new Error('not repaired to arrays');\n"
+            "const st2 = r1.data.accounts[1].storage;\n"
+            "if (st2.length !== 1 || st2[0].itemId !== 508 || st2[0].refine !== 7 || st2[0].cards.length !== 1 || st2[0].cards[0] !== 4031) throw new Error('bad item sanitize: ' + JSON.stringify(st2));\n"
+            "const ch2 = r1.data.accounts[1].characters[0];\n"
+            "if (ch2.zeny !== 0 || !Array.isArray(ch2.inventory)) throw new Error('bad char sanitize: ' + JSON.stringify(ch2));\n"
+            "if (r1.stats.skippedItems !== 3) throw new Error('expected 3 skippedItems, got ' + r1.stats.skippedItems);\n"
+            "if (r1.stats.duplicateIds.indexOf('test') === -1) throw new Error('missing duplicate id warning');\n"
+            "if (r1.warnings.length < 4) throw new Error('expected warnings, got ' + JSON.stringify(r1.warnings));\n"
+        )
+        r = subprocess.run(
+            ['node', '-e', harness, os.path.join(ROOT, 'dashboard.html')],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_exporter_js_logic_if_node_available(self):
         try:

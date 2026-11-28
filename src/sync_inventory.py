@@ -32,7 +32,7 @@ if SRC_DIR not in sys.path:
 
 import login as auth
 
-APP_VERSION = '1.2.0'
+APP_VERSION = '1.2.1'
 ACCOUNTS_FILE = os.environ.get('RO_ACCOUNTS_FILE', os.path.join(ROOT, 'accounts.json'))
 ITEM_NAMES_FILE = os.environ.get('RO_ITEM_NAMES_FILE', os.path.join(DATA_DIR, 'item_names.json'))
 ITEM_CACHE_FILE = os.environ.get('RO_ITEM_CACHE_FILE', os.path.join(ROOT, 'item_names_cache.json'))
@@ -508,6 +508,8 @@ def fetch_account(acc, char_map, label, names_map, on_status=None, stop_event=No
     return {
         'id': acc,
         'name': label or acc,
+        'syncStatus': 'fresh',
+        'syncedAt': datetime.datetime.now().strftime('%Y-%m-%d %H:%M'),
         'storage': storage_items,
         'characters': characters,
     }, sess.netfail
@@ -522,6 +524,7 @@ def sync_accounts(targets, accounts, labels, names_map, on_status=None, on_done=
 
     results_by_id = {}
     errors = []
+    error_by_id = {}
     netbad = 0
 
     for idx, acc in enumerate(order, 1):
@@ -554,6 +557,7 @@ def sync_accounts(targets, accounts, labels, names_map, on_status=None, on_done=
         except (auth.AccountFail, FileNotFoundError, KeyError) as e:
             err_msg = f'{disp}：{e}'
             errors.append(err_msg)
+            error_by_id[acc] = str(e)
             print(f'[sync] 帳號跳過（不重試）：{err_msg}', flush=True)
             if '無回應' in str(e) or '逾時' in str(e) or 'curl(' in str(e):
                 netbad += 1
@@ -570,10 +574,12 @@ def sync_accounts(targets, accounts, labels, names_map, on_status=None, on_done=
 
     # 若部分帳號失敗，嘗試沿用既有 inventory.json 內該帳號的舊資料（避免物品畫面突然消失）
     prev_by_id = {}
+    prev_updated_at = ''
     if prev_file and os.path.isfile(prev_file):
         try:
             with open(prev_file, encoding='utf-8') as f:
                 prev_data = json.load(f)
+            prev_updated_at = str(prev_data.get('updatedAt') or '')
             for pa in (prev_data.get('accounts') or []):
                 if isinstance(pa, dict) and pa.get('id'):
                     prev_by_id[pa['id']] = pa
@@ -586,7 +592,12 @@ def sync_accounts(targets, accounts, labels, names_map, on_status=None, on_done=
         if acc in results_by_id:
             out_accounts.append(results_by_id[acc])
         elif acc in prev_by_id:
-            out_accounts.append(prev_by_id[acc])
+            carried_obj = dict(prev_by_id[acc])
+            carried_obj['syncStatus'] = 'carried'
+            carried_obj['syncedAt'] = str(prev_by_id[acc].get('syncedAt') or prev_updated_at)
+            if acc in error_by_id:
+                carried_obj['syncError'] = error_by_id[acc]
+            out_accounts.append(carried_obj)
             carried_ids.append(acc)
 
     maybe_refresh_item_names(out_accounts, on_status=on_status, stop_event=stop_event)
@@ -610,13 +621,16 @@ def save_prev_snapshot(out_file=None, prev_file=None):
         return False
 
 
-def _aggregate_snapshot(data, names_map=None):
+def _aggregate_snapshot(data, names_map=None, exclude_ids=None):
     """彙總整份快照的 Zeny 與各物品總數（倉庫＋全部角色背包，區分精煉與插卡）。"""
     nmap = names_map or {}
+    skip_ids = set(exclude_ids or ())
     total_zeny = 0
     items = {}
     for acct in (data or {}).get('accounts') or []:
         if not isinstance(acct, dict):
+            continue
+        if acct.get('id') in skip_ids:
             continue
         lists = [acct.get('storage') or []]
         for ch in acct.get('characters') or []:
@@ -652,11 +666,31 @@ def _aggregate_snapshot(data, names_map=None):
 
 
 def compute_inventory_diff(prev_data, curr_data, names_map=None):
-    """比對兩份庫存快照，回傳 Zeny 與物品增減明細。"""
+    """比對兩份庫存快照，回傳 Zeny 與物品增減明細；自動排除本次沿用舊資料（carried）的帳號。"""
     if not isinstance(prev_data, dict) or not isinstance(curr_data, dict):
         return {'available': False}
-    prev_zeny, prev_items = _aggregate_snapshot(prev_data, names_map)
-    curr_zeny, curr_items = _aggregate_snapshot(curr_data, names_map)
+
+    carried_ids = {str(x) for x in (curr_data.get('carriedAccounts') or []) if x}
+    skipped_accounts = []
+    compared_count = 0
+    for acct in curr_data.get('accounts') or []:
+        if not isinstance(acct, dict):
+            continue
+        aid = str(acct.get('id') or '')
+        if acct.get('syncStatus') == 'carried' or (aid and aid in carried_ids):
+            if aid:
+                carried_ids.add(aid)
+            skipped_accounts.append({
+                'id': aid,
+                'name': str(acct.get('name') or aid),
+                'syncedAt': str(acct.get('syncedAt') or ''),
+                'error': str(acct.get('syncError') or ''),
+            })
+        else:
+            compared_count += 1
+
+    prev_zeny, prev_items = _aggregate_snapshot(prev_data, names_map, exclude_ids=carried_ids)
+    curr_zeny, curr_items = _aggregate_snapshot(curr_data, names_map, exclude_ids=carried_ids)
     gained = []
     lost = []
     for key in set(prev_items.keys()) | set(curr_items.keys()):
@@ -692,6 +726,8 @@ def compute_inventory_diff(prev_data, curr_data, names_map=None):
         'prevZeny': prev_zeny,
         'currZeny': curr_zeny,
         'zenyDelta': curr_zeny - prev_zeny,
+        'comparedCount': compared_count,
+        'skippedAccounts': skipped_accounts,
         'gained': gained,
         'lost': lost,
     }

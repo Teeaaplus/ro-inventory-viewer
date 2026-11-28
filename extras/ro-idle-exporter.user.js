@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RO-Idle 庫存一鍵匯出器（唯讀）
 // @namespace    ro-inventory-viewer
-// @version      1.2.0
+// @version      1.2.1
 // @description  在已登入的 ro-idle.app 頁面新增「匯出庫存」按鈕，唯讀抓取角色背包與倉庫並下載成 JSON（免密碼、免裝 Python）
 // @match        https://ro-idle.app/*
 // @grant        none
@@ -189,13 +189,16 @@
           characters.push(chRec);
         }
 
+        const nowStr = formatNow();
         const payload = {
-          updatedAt: formatNow(),
+          updatedAt: nowStr,
           source: 'export',
           accounts: [
             {
               id: acctId,
               name: acctName,
+              syncStatus: 'imported',
+              syncedAt: nowStr,
               storage: stItems,
               characters,
             },

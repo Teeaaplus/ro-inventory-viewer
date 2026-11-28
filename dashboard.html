@@ -226,6 +226,18 @@
       .diff-panel { margin-top: 10px; border-top: 1px dashed var(--line); padding-top: 12px; font-size: 0.875rem; }
       .diff-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin-bottom: 10px; color: var(--ink-soft); }
       .diff-head b { color: var(--ink); font-variant-numeric: tabular-nums; }
+      .diff-note {
+        margin: 0 0 10px; padding: 7px 10px; border-radius: 8px;
+        border: 1px solid var(--line); background: var(--surface-2);
+        color: var(--ink-soft); font-size: 0.8125rem;
+      }
+      .acct-status-badge {
+        display: inline-flex; align-items: center;
+        padding: 1px 8px; border-radius: 999px;
+        font-size: 0.75rem; font-weight: 600;
+        background: var(--surface-2); color: var(--ink-soft);
+        border: 1px solid var(--line); white-space: nowrap;
+      }
       .diff-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
       .diff-col { background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
       .diff-col h3 { margin: 0 0 6px; font-size: 0.84375rem; color: var(--ink-soft); }
@@ -481,15 +493,225 @@
         if (parts.length) return parts.join(' ');
         return (ch && ch.map) || '';
       }
+      function sanitizeImportedData(raw, fileLabel) {
+        var prefix = fileLabel ? (fileLabel + '：') : '';
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !Array.isArray(raw.accounts)) {
+          throw new Error(prefix + '缺少有效的 accounts 陣列');
+        }
+        var warnings = [];
+        var skippedAccounts = 0;
+        var skippedItems = 0;
+        var repairedCount = 0;
+        var duplicateIds = [];
+        var seenIds = {};
+
+        function toPosInt(val) {
+          if (val === null || val === undefined || val === '' || typeof val === 'boolean') return null;
+          var n = Number(val);
+          if (!isFinite(n) || Math.floor(n) !== n || n <= 0) return null;
+          return n;
+        }
+        function toNonNegNum(val) {
+          if (val === null || val === undefined || val === '' || typeof val === 'boolean') return null;
+          var n = Number(val);
+          if (!isFinite(n) || n < 0) return null;
+          return n;
+        }
+        function sanitizeItemList(list) {
+          var out = [];
+          for (var i = 0; i < list.length; i++) {
+            var it = list[i];
+            if (!it || typeof it !== 'object' || Array.isArray(it)) {
+              skippedItems++;
+              continue;
+            }
+            var iid = toPosInt(it.itemId);
+            if (iid === null) {
+              skippedItems++;
+              continue;
+            }
+            var rawCnt = it.count !== undefined ? it.count : it.qty;
+            var cnt = toNonNegNum(rawCnt);
+            if (cnt === null) {
+              skippedItems++;
+              continue;
+            }
+            if (cnt === 0) continue;
+            var rec = {
+              itemId: iid,
+              name: typeof it.name === 'string' ? it.name : '',
+              count: cnt
+            };
+            if (it.refine !== undefined) {
+              var ref = toNonNegNum(it.refine);
+              if (ref === null) {
+                repairedCount++;
+              } else if (Math.floor(ref) > 0) {
+                rec.refine = Math.floor(ref);
+              }
+            }
+            if (it.cards !== undefined) {
+              if (Array.isArray(it.cards)) {
+                var cleanCards = [];
+                for (var ci = 0; ci < it.cards.length; ci++) {
+                  var cid = toPosInt(it.cards[ci]);
+                  if (cid !== null) cleanCards.push(cid);
+                  else repairedCount++;
+                }
+                if (cleanCards.length) rec.cards = cleanCards;
+              } else {
+                repairedCount++;
+              }
+            }
+            if (it.equipped) rec.equipped = true;
+            out.push(rec);
+          }
+          return out;
+        }
+
+        var cleanAccounts = [];
+        for (var ai = 0; ai < raw.accounts.length; ai++) {
+          var acct = raw.accounts[ai];
+          if (!acct || typeof acct !== 'object' || Array.isArray(acct)) {
+            skippedAccounts++;
+            warnings.push(prefix + '略過格式錯誤的帳號項目');
+            continue;
+          }
+          var aid = typeof acct.id === 'string'
+            ? acct.id.trim()
+            : (typeof acct.id === 'number' && isFinite(acct.id) ? String(acct.id) : '');
+          if (!aid) {
+            skippedAccounts++;
+            warnings.push(prefix + '略過缺少 id 的帳號');
+            continue;
+          }
+          if (seenIds[aid]) {
+            if (duplicateIds.indexOf(aid) === -1) duplicateIds.push(aid);
+            warnings.push(prefix + '帳號 ID 重複（' + aid + '）');
+          }
+          seenIds[aid] = true;
+          var aname = (typeof acct.name === 'string' && acct.name.trim()) ? acct.name.trim() : aid;
+
+          var cleanStorage = [];
+          if (acct.storage === undefined) {
+            cleanStorage = [];
+          } else if (Array.isArray(acct.storage)) {
+            cleanStorage = sanitizeItemList(acct.storage);
+          } else {
+            repairedCount++;
+            warnings.push(prefix + '帳號 ' + aname + ' 的 storage 型態異常，已改為空陣列');
+          }
+
+          var rawChars = [];
+          if (acct.characters === undefined) {
+            rawChars = [];
+          } else if (Array.isArray(acct.characters)) {
+            rawChars = acct.characters;
+          } else {
+            repairedCount++;
+            warnings.push(prefix + '帳號 ' + aname + ' 的 characters 型態異常，已改為空陣列');
+          }
+
+          var cleanChars = [];
+          for (var chi = 0; chi < rawChars.length; chi++) {
+            var ch = rawChars[chi];
+            if (!ch || typeof ch !== 'object' || Array.isArray(ch)) {
+              repairedCount++;
+              continue;
+            }
+            var cname = (typeof ch.name === 'string' && ch.name.trim()) ? ch.name.trim() : ('角色' + (chi + 1));
+            var zeny = 0;
+            if (ch.zeny !== undefined) {
+              var zVal = toNonNegNum(ch.zeny);
+              if (zVal === null) {
+                repairedCount++;
+                warnings.push(prefix + '角色 ' + cname + ' 的 zeny 無效，已改為 0');
+              } else {
+                zeny = Math.floor(zVal);
+              }
+            }
+            var cleanInv = [];
+            if (ch.inventory === undefined) {
+              cleanInv = [];
+            } else if (Array.isArray(ch.inventory)) {
+              cleanInv = sanitizeItemList(ch.inventory);
+            } else {
+              repairedCount++;
+              warnings.push(prefix + '角色 ' + cname + ' 的 inventory 型態異常，已改為空陣列');
+            }
+            var cleanCh = {
+              name: cname,
+              jobName: typeof ch.jobName === 'string' ? ch.jobName : (typeof ch.job === 'string' ? ch.job : ''),
+              map: typeof ch.map === 'string' ? ch.map : '',
+              zeny: zeny,
+              inventory: cleanInv
+            };
+            var bLv = toPosInt(ch.baseLv !== undefined ? ch.baseLv : ch.baseLevel);
+            var jLv = toPosInt(ch.jobLv !== undefined ? ch.jobLv : ch.jobLevel);
+            if (bLv !== null) cleanCh.baseLv = bLv;
+            if (jLv !== null) cleanCh.jobLv = jLv;
+            if (Array.isArray(ch.storage)) {
+              cleanCh.storage = sanitizeItemList(ch.storage);
+            }
+            cleanChars.push(cleanCh);
+          }
+
+          var validStatuses = { fresh: 1, carried: 1, imported: 1 };
+          var stVal = (typeof acct.syncStatus === 'string' && validStatuses[acct.syncStatus]) ? acct.syncStatus : 'imported';
+          var cleanAcct = {
+            id: aid,
+            name: aname,
+            syncStatus: stVal,
+            storage: cleanStorage,
+            characters: cleanChars
+          };
+          if (typeof acct.syncedAt === 'string' && acct.syncedAt) cleanAcct.syncedAt = acct.syncedAt;
+          if (typeof acct.syncError === 'string' && acct.syncError) cleanAcct.syncError = acct.syncError;
+          cleanAccounts.push(cleanAcct);
+        }
+
+        if (raw.accounts.length > 0 && cleanAccounts.length === 0) {
+          throw new Error(prefix + '沒有任何合法的帳號資料');
+        }
+        if (skippedItems > 0) {
+          warnings.push(prefix + '已略過 ' + skippedItems + ' 筆無效道具');
+        }
+
+        return {
+          data: {
+            updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
+            source: 'import',
+            accounts: cleanAccounts
+          },
+          warnings: warnings,
+          stats: {
+            skippedAccounts: skippedAccounts,
+            skippedItems: skippedItems,
+            repairedCount: repairedCount,
+            duplicateIds: duplicateIds
+          }
+        };
+      }
+
       function hydrateData(data) {
         if (!data || !Array.isArray(data.accounts)) return EMPTY_DATA;
         data.accounts.forEach(function (acct) {
-          (acct.storage || []).forEach(function (it) { it.name = resolveName(it); });
-          (acct.characters || []).forEach(function (ch) {
-            ch.jobName = translateJob(ch.jobName || ch.job || '');
-            (ch.inventory || []).forEach(function (it) { it.name = resolveName(it); });
-            (ch.storage || []).forEach(function (it) { it.name = resolveName(it); });
-          });
+          if (!acct || typeof acct !== 'object') return;
+          if (Array.isArray(acct.storage)) {
+            acct.storage.forEach(function (it) { if (it && typeof it === 'object') it.name = resolveName(it); });
+          }
+          if (Array.isArray(acct.characters)) {
+            acct.characters.forEach(function (ch) {
+              if (!ch || typeof ch !== 'object') return;
+              ch.jobName = translateJob(ch.jobName || ch.job || '');
+              if (Array.isArray(ch.inventory)) {
+                ch.inventory.forEach(function (it) { if (it && typeof it === 'object') it.name = resolveName(it); });
+              }
+              if (Array.isArray(ch.storage)) {
+                ch.storage.forEach(function (it) { if (it && typeof it === 'object') it.name = resolveName(it); });
+              }
+            });
+          }
         });
         return data;
       }
@@ -658,6 +880,22 @@
         renderZenyBreakdown();
       }
 
+      function isCarriedAccount(acct) {
+        if (!acct) return false;
+        if (acct.syncStatus === 'carried') return true;
+        var list = state.data && Array.isArray(state.data.carriedAccounts) ? state.data.carriedAccounts : [];
+        return list.indexOf(acct.id) !== -1;
+      }
+      function createAcctStatusBadge(acct) {
+        if (!isCarriedAccount(acct)) return null;
+        var b = el('span', 'acct-status-badge', '沿用舊資料');
+        var tips = ['本次同步失敗，已沿用上次成功快照'];
+        if (acct.syncedAt) tips.push('上次更新：' + acct.syncedAt);
+        if (acct.syncError) tips.push('原因：' + acct.syncError);
+        b.title = tips.join('；');
+        return b;
+      }
+
       function renderZenyBreakdown() {
         var box = document.getElementById('zenyBreakdown');
         box.textContent = '';
@@ -669,6 +907,8 @@
           var row = el('button', 'acct-row');
           row.setAttribute('aria-expanded', state.openZeny[acct.id] ? 'true' : 'false');
           row.appendChild(el('span', 'acct-name', acct.name || acct.id));
+          var stBadge = createAcctStatusBadge(acct);
+          if (stBadge) row.appendChild(stBadge);
           row.appendChild(el('span', 'chev', '▾'));
           row.appendChild(el('span', 'row-zeny', fmt.format(accountZeny(acct)) + ' z'));
           row.addEventListener('click', function () {
@@ -835,7 +1075,14 @@
           var head = el('button', 'acct-head');
           var stList = accountStorage(acct);
           head.setAttribute('aria-expanded', state.openAccts[acct.id] ? 'true' : 'false');
+          if (acct.syncedAt) {
+            head.title = isCarriedAccount(acct)
+              ? ('沿用舊資料（上次成功：' + acct.syncedAt + (acct.syncError ? ('；原因：' + acct.syncError) : '') + '）')
+              : ('同步時間：' + acct.syncedAt);
+          }
           head.appendChild(el('span', 'acct-name', acct.name || acct.id));
+          var stBadge = createAcctStatusBadge(acct);
+          if (stBadge) head.appendChild(stBadge);
           head.appendChild(el('span', 'chev', '▾'));
           head.appendChild(el('span', 'acct-meta',
             (acct.characters || []).length + ' 名角色 · 倉庫 ' + stList.length + ' 種 · ' + fmt.format(accountZeny(acct)) + ' z'));
@@ -990,8 +1237,7 @@
             reader.onload = function () {
               try {
                 var parsed = JSON.parse(String(reader.result || ''));
-                if (!parsed || !Array.isArray(parsed.accounts)) throw new Error(file.name + ' 缺少 accounts 陣列');
-                resolve(parsed);
+                resolve(sanitizeImportedData(parsed, file.name));
               } catch (err) { reject(err); }
             };
             reader.onerror = function () { reject(new Error('無法讀取 ' + file.name)); };
@@ -1001,21 +1247,44 @@
           var byAcct = {};
           var order = [];
           var latestTime = '';
-          list.forEach(function (d) {
+          var allWarnings = [];
+          var crossDups = [];
+          list.forEach(function (res) {
+            var d = res.data;
+            if (Array.isArray(res.warnings) && res.warnings.length) {
+              allWarnings = allWarnings.concat(res.warnings);
+            }
             if (d.updatedAt && d.updatedAt > latestTime) latestTime = d.updatedAt;
             (d.accounts || []).forEach(function (a) {
-              var k = String(a.id || a.name || order.length);
-              if (!byAcct[k]) order.push(k);
+              var k = String(a.id);
+              if (byAcct[k]) {
+                if (crossDups.indexOf(k) === -1) crossDups.push(k);
+              } else {
+                order.push(k);
+              }
               byAcct[k] = a;
             });
           });
+          if (crossDups.length) {
+            allWarnings.push('多檔重複帳號 ID（' + crossDups.join('、') + '），已以後者為準');
+          }
           var merged = {
             updatedAt: latestTime,
             source: 'import',
             accounts: order.map(function (k) { return byAcct[k]; })
           };
           loadData(merged);
-          showMsg('已載入 ' + files.length + ' 個檔案，共 ' + merged.accounts.length + ' 個帳號。');
+          var diffBtnEl = document.getElementById('diffBtn');
+          var diffPanelEl = document.getElementById('diffPanel');
+          if (diffBtnEl) diffBtnEl.hidden = true;
+          if (diffPanelEl) diffPanelEl.hidden = true;
+          var summary = '已載入 ' + files.length + ' 個檔案，共 ' + merged.accounts.length + ' 個帳號。';
+          if (allWarnings.length) {
+            var shownWarn = allWarnings.slice(0, 3).join('；');
+            if (allWarnings.length > 3) shownWarn += ' 等共 ' + allWarnings.length + ' 項提醒';
+            summary += '（容錯修正：' + shownWarn + '）';
+          }
+          showMsg(summary);
         }).catch(function (err) {
           showMsg('載入失敗：' + err.message);
         });
@@ -1328,10 +1597,26 @@
           head.appendChild(zSpan);
           diffPanel.appendChild(head);
 
+          var skipped = Array.isArray(d.skippedAccounts) ? d.skippedAccounts : [];
+          if (skipped.length) {
+            var labels = skipped.map(function (s) {
+              var nm = s.name || s.id || '未知帳號';
+              return s.syncedAt ? (nm + '（上次 ' + s.syncedAt + '）') : nm;
+            });
+            diffPanel.appendChild(el('p', 'diff-note',
+              '以下帳號本次沿用舊資料，未納入變動比對：' + labels.join('、')));
+          }
+
+          if (d.comparedCount === 0) {
+            diffPanel.appendChild(el('p', 'empty-inline', '本次無最新同步的帳號可供比對。'));
+            return;
+          }
+
           var gained = d.gained || [];
           var lost = d.lost || [];
           if (!gained.length && !lost.length && zd === 0) {
-            diffPanel.appendChild(el('p', 'empty-inline', '與上次同步相比，物品與 Zeny 沒有變動。'));
+            diffPanel.appendChild(el('p', 'empty-inline',
+              skipped.length ? '已更新帳號與上次同步相比，物品與 Zeny 沒有變動。' : '與上次同步相比，物品與 Zeny 沒有變動。'));
             return;
           }
           var grid = el('div', 'diff-grid');
