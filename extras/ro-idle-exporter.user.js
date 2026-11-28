@@ -3,6 +3,12 @@
 // @namespace    ro-inventory-viewer
 // @version      1.2.4
 // @description  在已登入的 ro-idle.app 頁面新增「匯出庫存」按鈕，唯讀抓取角色背包與倉庫並下載成 JSON（免密碼、免裝 Python）
+// @author       Teeaaplus
+// @license      MIT
+// @homepageURL  https://github.com/Teeaaplus/ro-inventory-viewer
+// @supportURL   https://github.com/Teeaaplus/ro-inventory-viewer/issues
+// @downloadURL  https://raw.githubusercontent.com/Teeaaplus/ro-inventory-viewer/main/extras/ro-idle-exporter.user.js
+// @updateURL    https://raw.githubusercontent.com/Teeaaplus/ro-inventory-viewer/main/extras/ro-idle-exporter.user.js
 // @match        https://ro-idle.app/*
 // @grant        none
 // ==/UserScript==

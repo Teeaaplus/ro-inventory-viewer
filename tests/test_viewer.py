@@ -281,6 +281,8 @@ class TestViewerCore(unittest.TestCase):
         with open(os.path.join(ROOT, 'extras', 'ro-idle-exporter.user.js'), encoding='utf-8') as f:
             txt = f.read()
         self.assertIn(f'@version      {sync_inventory.APP_VERSION}', txt)
+        for meta_key in ('@author', '@license      MIT', '@homepageURL', '@supportURL', '@downloadURL', '@updateURL'):
+            self.assertIn(meta_key, txt)
         with open(os.path.join(ROOT, 'dashboard.html'), encoding='utf-8') as f:
             html = f.read()
         self.assertIn(f"var APP_VERSION = '{sync_inventory.APP_VERSION}';", html)
