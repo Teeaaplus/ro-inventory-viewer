@@ -25,8 +25,10 @@
 
 1. 在瀏覽器安裝 Tampermonkey 後，前往 **[Greasy Fork 一鍵安裝油猴腳本](https://greasyfork.org/zh-TW/scripts/607910-ro-idle-%E5%BA%AB%E5%AD%98%E4%B8%80%E9%8D%B5%E5%8C%AF%E5%87%BA%E5%99%A8-%E5%94%AF%E8%AE%80)**（備用：[GitHub Raw 一鍵安裝](https://raw.githubusercontent.com/Teeaaplus/ro-inventory-viewer/main/extras/ro-idle-exporter.user.js)，或手動匯入 `extras/ro-idle-exporter.user.js`）。
 2. 到已登入的 `https://ro-idle.app/` 點右下角 **「匯出庫存」**，將目前帳號的倉庫與角色背包下載成 JSON 檔案（若有多帳號，切換登入後各按一次即可）。
-3. 到 **[最新版下載頁（Releases）](https://github.com/Teeaaplus/ro-inventory-viewer/releases/latest)** 下載並解壓縮（點 `Source code (zip)`），直接雙擊開啟 **`dashboard.html`**（預設會先顯示 3 帳號／14 角色示範資料）。
-4. 點右上角 **「載入庫存檔（可多選）」** 一次選取多個帳號的 JSON 檔，即可合併檢視。
+3. 開啟檢視器（兩種方式功能完全相同，資料皆僅留在瀏覽器本機、絕不上傳）：
+   - **免下載直接開啟**：前往 **[線上檢視器（GitHub Pages）](https://teeaaplus.github.io/ro-inventory-viewer/)**。
+   - **本機離線開啟**：到 **[最新版下載頁（Releases）](https://github.com/Teeaaplus/ro-inventory-viewer/releases/latest)** 下載 `Source code (zip)` 解壓後雙擊 **`dashboard.html`**。
+4. 點右上角 **「載入庫存檔（可多選）」** 一次選取多個帳號的 JSON 檔，即可合併檢視（預設會先顯示 3 帳號／14 角色示範資料）。
 
 ## 主要功能
 

@@ -1869,9 +1869,13 @@
             ? '本機歷史快照'
             : (state.data && state.data.source === 'import' ? '手動匯入' : '已載入'));
         var unkIds = unknownNumericItemIds();
+        var isPages = /github\.io$/i.test(location.hostname || '');
+        var modeLabel = isPages
+          ? '線上靜態網頁（GitHub Pages，資料僅存本機）'
+          : ('純離線網頁（' + (location.protocol || 'file:') + '）');
         var lines = [
           '[RO 庫存檢視器 診斷資訊（已去敏，不含帳號名稱／角色名／物品明細／電腦路徑）]',
-          '工具版本：v' + APP_VERSION + ' ｜ 模式：純離線網頁（' + (location.protocol || 'file:') + '）',
+          '工具版本：v' + APP_VERSION + ' ｜ 模式：' + modeLabel,
           '瀏覽器與視窗：' + detectBrowserSummary() + '（' + window.innerWidth + 'x' + window.innerHeight + '）',
           '內建物品對照表：' + Object.keys(ITEM_NAMES).length + ' 筆',
           '本機歷史快照：' + state.history.length + ' / ' + MAX_HISTORY + ' 筆',
@@ -2210,7 +2214,9 @@
           return;
         }
         loadData(DEMO_DATA);
-        if (location.protocol === 'http:' || location.protocol === 'https:') {
+        var isLocalHttp = (location.protocol === 'http:' || location.protocol === 'https:') &&
+          (location.hostname === '127.0.0.1' || location.hostname === 'localhost');
+        if (isLocalHttp) {
           fetch('./inventory.json', { cache: 'no-store' })
             .then(function (r) { return r.ok ? r.json() : null; })
             .then(function (d) {

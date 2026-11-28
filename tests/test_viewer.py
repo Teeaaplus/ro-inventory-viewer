@@ -81,6 +81,7 @@ class TestViewerComplianceAndCore(unittest.TestCase):
             'README.md',
             os.path.join('.github', 'ISSUE_TEMPLATE', 'bug_report.md'),
             os.path.join('.github', 'workflows', 'ci.yml'),
+            os.path.join('.github', 'workflows', 'pages.yml'),
         ):
             self.assertTrue(os.path.isfile(os.path.join(ROOT, req_file)), f'Missing {req_file}')
 
@@ -97,6 +98,7 @@ class TestViewerComplianceAndCore(unittest.TestCase):
             os.path.join('extras', 'ro-idle-exporter.user.js'),
             os.path.join('.github', 'ISSUE_TEMPLATE', 'bug_report.md'),
             os.path.join('.github', 'workflows', 'ci.yml'),
+            os.path.join('.github', 'workflows', 'pages.yml'),
             os.path.join('tests', 'test_viewer.py'),
         ):
             with open(os.path.join(ROOT, rel), encoding='utf-8') as f:
