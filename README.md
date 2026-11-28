@@ -24,7 +24,7 @@
 
 ### 方式一：免密碼瀏覽器匯出（推薦，不需儲存帳密）
 
-1. 在瀏覽器安裝 Tampermonkey 後，點此 **[一鍵安裝油猴腳本（ro-idle-exporter.user.js）](https://raw.githubusercontent.com/Teeaaplus/ro-inventory-viewer/main/extras/ro-idle-exporter.user.js)**（或手動匯入專案內的 `extras/ro-idle-exporter.user.js`）。
+1. 在瀏覽器安裝 Tampermonkey 後，前往 **[Greasy Fork 一鍵安裝油猴腳本](https://greasyfork.org/zh-TW/scripts/607910-ro-idle-%E5%BA%AB%E5%AD%98%E4%B8%80%E9%8D%B5%E5%8C%AF%E5%87%BA%E5%99%A8-%E5%94%AF%E8%AE%80)**（備用：[GitHub Raw 一鍵安裝](https://raw.githubusercontent.com/Teeaaplus/ro-inventory-viewer/main/extras/ro-idle-exporter.user.js)，或手動匯入 `extras/ro-idle-exporter.user.js`）。
 2. 到已登入的 `https://ro-idle.app/` 點右下角「匯出庫存」下載 JSON（全程不需輸入密碼，直接使用現有登入狀態）。
 3. 直接雙擊 `dashboard.html`，點右上角 **「載入庫存檔（可多選）」** 即可合併檢視多個帳號。
 
