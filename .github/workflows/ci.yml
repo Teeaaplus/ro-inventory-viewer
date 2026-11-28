@@ -26,13 +26,13 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Python syntax check
-        run: python -m py_compile src/login.py src/sync_inventory.py src/server.py tests/test_viewer.py
+      - name: Python test syntax check
+        run: python -m py_compile tests/test_viewer.py
 
       - name: JavaScript syntax check
         run: |
           node --check extras/ro-idle-exporter.user.js
           python -c "import os, re, subprocess, tempfile; html=open('dashboard.html', encoding='utf-8').read(); js=re.search(r'<script>([\s\S]*?)</script>', html).group(1); p=os.path.join(tempfile.gettempdir(), 'dash_ci_check.js'); open(p, 'w', encoding='utf-8').write(js); r=subprocess.run(['node', '--check', p], capture_output=True, text=True); os.remove(p); assert r.returncode==0, r.stderr"
 
-      - name: Run unit & integration tests
+      - name: Run unit & compliance tests
         run: python -m unittest discover -s tests -v

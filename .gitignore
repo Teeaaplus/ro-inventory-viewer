@@ -1,12 +1,14 @@
-# 帳號密碼、Cookie 與個人庫存資料（永不進 git）
+# 個人匯出庫存與舊版設定檔（永不進 git）
+inventory.json
+inventory_prev.json
+ro-inv-*.json
+ro-inventory-*.csv
+*.csv
 accounts.json
 passwords.json
 .ro_pass.json
 cookies/
 ck_*
-inventory.json
-inventory_prev.json
-way.json
 item_names_cache.json
 *.log
 __pycache__/

@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         RO-Idle 庫存一鍵匯出器（唯讀）
 // @namespace    ro-inventory-viewer
-// @version      1.2.5
-// @description  在已登入的 ro-idle.app 頁面新增「匯出庫存」按鈕，唯讀抓取角色背包與倉庫並下載成 JSON（免密碼、免裝 Python）
+// @version      2.0.0
+// @description  在已登入的 ro-idle.app 頁面新增「匯出庫存」按鈕，僅於玩家手動點擊時唯讀抓取倉庫與角色背包並下載 JSON（無自動操作、免密碼）
 // @author       Teeaaplus
 // @license      MIT
 // @homepageURL  https://github.com/Teeaaplus/ro-inventory-viewer
@@ -12,6 +12,11 @@
 // @match        https://ro-idle.app/*
 // @grant        none
 // ==/UserScript==
+
+// 合規聲明：
+// 1. 僅讀取目前瀏覽器已登入之帳號資料（純唯讀 GET，不執行任何登入或寫入操作）。
+// 2. 僅在玩家手動點擊右下角「匯出庫存」按鈕時執行一次，無任何定時輪詢或自動操作。
+// 3. 匯出結果僅存於本機下載資料夾，不上傳任何外部伺服器。
 
 (function () {
   'use strict';
